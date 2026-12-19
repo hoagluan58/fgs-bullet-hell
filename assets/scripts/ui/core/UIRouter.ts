@@ -76,7 +76,7 @@ export class UIRouter {
     /** Dismisses every view and refuses new ones. Safe to repeat. */
     dispose(): void {
         this.disposed = true;
-        for (const entry of [...this.entries].reverse()) this.finish(entry, { result: undefined });
+        for (const entry of Array.from(this.entries).reverse()) this.finish(entry, { result: undefined });
     }
 
     private show(entry: OpenView, asset: AssetHandle<Prefab>): void {

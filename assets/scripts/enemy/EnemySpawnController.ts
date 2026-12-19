@@ -83,7 +83,7 @@ export class EnemySpawnController extends Component {
         this.prefabConfigs = this.enemyPrefabs.map(prefab => {
             const config = enemyConfigs.get(prefab.name);
             if (!config) {
-                throw new Error(`Enemy prefab "${prefab.name}" has no entry under prefabs in enemies.json; it has: ${[...enemyConfigs.keys()].join(', ') || 'none'}.`);
+                throw new Error(`Enemy prefab "${prefab.name}" has no entry under prefabs in enemies.json; it has: ${Array.from(enemyConfigs.keys()).join(', ') || 'none'}.`);
             }
             return config;
         });

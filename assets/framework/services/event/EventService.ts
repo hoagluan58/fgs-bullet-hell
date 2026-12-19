@@ -35,7 +35,8 @@ export class EventService<Events extends object> {
     emit<Key extends keyof Events>(key: Key, payload: Events[Key]): void {
         const bucket = this.listeners.get(key);
         if (!bucket) return;
-        for (const subscription of [...bucket]) {
+        // Not [...bucket]: Creator builds compile that to [].concat(bucket), an array holding the Set itself.
+        for (const subscription of Array.from(bucket)) {
             if (bucket.has(subscription)) subscription.invoke(payload);
         }
     }
