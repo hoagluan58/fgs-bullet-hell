@@ -131,3 +131,16 @@ To build from PowerShell, set `$creator` to the path to the Cocos Creator 3.7.4 
 ```
 
 Serve the generated `build/web-desktop` or `build/web-mobile` directory over HTTP.
+
+## Profiling
+
+`tools/perf` measures a desktop web export in headless Edge, using only Node 24 built-ins. `run.cjs` serves the export on `127.0.0.1:8765` and drives Edge through its debugging port `9228`. It then runs `scenario.js` in the page and records engine CPU time (`Director.tick`), render CPU time, GPU time and draw calls per frame. Stress cases replace natural play with a fixed number of stationary, invulnerable enemies, plus injected player shots and explosions.
+
+```powershell
+node tools/perf/run.cjs --build build/web-desktop --out temp/perf/current --only stress-500,stress-150
+node tools/perf/run.cjs --build build/web-desktop --out temp/perf/current --followup --only stress-150-mixed,normal-motion
+node tools/perf/run.cjs --build build/web-desktop --out temp/perf/current --diagnostic
+node tools/perf/analyze.cjs --out temp/perf/current
+```
+
+`--build` defaults to `build/web-desktop` and `--out` to `temp/perf`. `--only` picks cases by name from the selected set. `--diagnostic` adds CPU, heap and GC captures, and `analyze.cjs` ranks their CPU time and allocation sites. Heap sampling slows the page, so compare timings only between runs without `--diagnostic`. To compare two builds, copy each export to its own folder, then run the same cases on both under the same conditions. Throttled runs show up as a low frame count with one-second frame gaps (`intervalP99` near 1000); discard and repeat them. The `grid` and `squaredCollision` case options patch `ProjectileModel` in the page to try prototypes, so they depend on its private fields.
