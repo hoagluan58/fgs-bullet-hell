@@ -1,0 +1,96 @@
+<html>
+    <head>
+        <link rel="icon" href="./favicon.ico" />
+        <meta charset="utf-8" />
+        <title><%=title%></title>
+        <meta
+            name="viewport"
+            content="width=device-width,user-scalable=no,initial-scale=1,minimum-scale=1,maximum-scale=1,minimal-ui=true"
+        />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="full-screen" content="yes" />
+        <meta name="x5-fullscreen" content="true" />
+        <meta name="360-fullscreen" content="true" />
+        <meta name="theme-color" content="#000000" />
+        <meta name="renderer" content="webkit" />
+        <meta name="force-rendering" content="webkit" />
+        <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
+
+        <link rel="stylesheet" type="text/css" href="./index.css" />
+        <!-- Match build-templates/web-desktop: black page and canvas, no frame border. -->
+        <style>
+            body,
+            #GameDiv {
+                background-color: black;
+            }
+
+            /* The boot scene has no camera, so the canvas shows this color until the game scene draws. */
+            canvas {
+                background-color: black;
+            }
+
+            .wrapper {
+                border: none;
+            }
+        </style>
+    </head>
+    <body style="overflow: hidden;">
+        <%- include(cocosToolBar, {config: config}) %>
+        <div id="content" class="content" style="overflow: hidden;">
+            <div class="contentWrap">
+                <div id="GameDiv" class="wrapper">
+                    <div id="Cocos3dGameContainer">
+                        <canvas id="GameCanvas" tabindex="-1"></canvas>
+                    </div>
+                    <div id="splash">
+                        <div class="progress-bar stripes"><span></span></div>
+                    </div>
+                    <div id="bulletin">
+                        <div id="sceneIsEmpty" class="inner"><%=tip_sceneIsEmpty%></div>
+                    </div>
+                    <div class="error" id="error">
+                        <div class="title">Error <i>(Please open the console to see detailed errors)</i></div>
+                        <div class="error-main"></div>
+                        <div class="error-stack"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <script>
+            // Same phone render scale as build-templates/web-desktop/index.ejs; change both together.
+            // Cocos 3.7.4 has no public render-scale API, and shrinking the swapchain from a game script
+            // would leave touch positions in full-size pixels. Its web screen adapter sizes the canvas and
+            // maps pointer positions from window.devicePixelRatio, so lowering that ratio before the engine
+            // starts scales rendering and input together. It must run here, before the engine scripts below.
+            (function () {
+                var PHONE_RENDER_SCALE = 0.75;
+                // The engine caps the ratio at 2. Scaling the uncapped ratio would be undone by that cap
+                // (3 * 0.75 = 2.25, capped back to 2), so cap first, then scale.
+                var ENGINE_MAX_PIXEL_RATIO = 2;
+
+                var isPhone = navigator.userAgentData
+                    ? navigator.userAgentData.mobile
+                    : /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent);
+                if (!isPhone) {
+                    return;
+                }
+
+                var descriptor = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio')
+                    || Object.getOwnPropertyDescriptor(Window.prototype, 'devicePixelRatio');
+                var startRatio = window.devicePixelRatio || 1;
+                // Read the live value when the browser exposes a getter, so zoom and display changes still apply.
+                var readRealRatio = descriptor && descriptor.get
+                    ? function () { return descriptor.get.call(window) || 1; }
+                    : function () { return startRatio; };
+
+                Object.defineProperty(window, 'devicePixelRatio', {
+                    configurable: true,
+                    get: function () {
+                        return Math.min(readRealRatio(), ENGINE_MAX_PIXEL_RATIO) * PHONE_RENDER_SCALE;
+                    },
+                });
+            })();
+        </script>
+        <%- include(cocosTemplate, {}) %>
+    </body>
+</html>

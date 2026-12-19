@@ -5,9 +5,8 @@
 library/
 temp/
 local/
-build/
+/build/
 profiles/
-native
 #//////////////////////////
 # NPM
 #//////////////////////////
