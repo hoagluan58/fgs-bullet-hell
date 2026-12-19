@@ -9,7 +9,7 @@ const scriptType = path => {
 };
 
 for (const [name, scripts, maxHealth] of [
-    ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody', 'player/PlayerAutoShoot'], 100],
+    ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody', 'player/PlayerAutoShoot', 'player/abilities/PlayerDash'], 100],
     ['ChaserEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage'], 30],
     ['ShooterEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/SingleShotAttack'], 30],
 ]) {
@@ -40,6 +40,17 @@ test('player prefab configures auto-shoot range and interval', () => {
     const autoShoot = prefab.find(entry => entry.__type__ === scriptType('player/PlayerAutoShoot'));
     assert.equal(autoShoot.rangePixels, 300);
     assert.equal(autoShoot.intervalSeconds, 0.5);
+});
+
+test('player prefab configures its dash ability and dash opacity', () => {
+    const prefab = readJson('../assets/prefabs/Player.prefab');
+    const dash = prefab.find(entry => entry.__type__ === scriptType('player/abilities/PlayerDash'));
+    const SPACE_KEY_CODE = 32;
+    assert.equal(dash.key, SPACE_KEY_CODE);
+    assert.equal(dash.speedPixelsPerSecond, 960);
+    assert.equal(dash.durationSeconds, 0.15);
+    assert.equal(dash.cooldownSeconds, 1);
+    assert.equal(prefab.find(entry => entry.__type__ === scriptType('player/PlayerView')).dashOpacity, 128);
 });
 
 test('game scene links its player instance and enemy spawner to the actor prefabs', () => {

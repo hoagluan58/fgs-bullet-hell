@@ -21,6 +21,13 @@ export class HealthController extends Component {
     get maxHealth(): number { return this.health.maxHealth; }
     get currentHealth(): number { return this.health.currentHealth; }
     get isDead(): boolean { return this.health.isDead; }
+    get isInvulnerable(): boolean { return this.health.isInvulnerable; }
+
+    /**
+     * Turns one named source of invulnerability on or off; damage is ignored while any source is on.
+     * The feature that turns its source on must turn it off on every exit path.
+     */
+    setInvulnerable(source: string, active: boolean): void { this.health.setInvulnerable(source, active); }
 
     /** Applies damage and emits DIED once. Invalid damage throws without changing health. */
     takeDamage(amount: number): DamageResult {

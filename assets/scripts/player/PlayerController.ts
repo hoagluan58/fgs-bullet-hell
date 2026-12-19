@@ -1,11 +1,19 @@
 import { _decorator, Component, KeyCode, UITransform } from 'cc';
 import { InputService } from '../../framework/services/input/InputService';
+import type { Point } from '../combat/CombatGeometry';
 import { HealthController } from '../combat/HealthController';
+import { PlayerAbility } from './abilities/PlayerAbility';
+import type { MovementIntent } from './abilities/PlayerAbility';
 import { PlayerModel } from './PlayerModel';
 import { PlayerView } from './PlayerView';
 
 const { ccclass, property, requireComponent } = _decorator;
 type MovementAction = 'left' | 'right' | 'up' | 'down';
+
+// Cocos 3.7.4 declares getComponents' "abstracted" constructor type without `abstract`, so the abstract
+// base needs this cast. It is safe: the lookup matches components with instanceof, finding every subclass.
+// Keeping the base abstract makes the compiler require step() and cancel() in every new ability.
+const ANY_PLAYER_ABILITY = PlayerAbility as unknown as new () => PlayerAbility;
 
 @ccclass('PlayerController')
 @requireComponent([PlayerView, UITransform, HealthController])
@@ -23,6 +31,7 @@ export class PlayerController extends Component {
     private model: PlayerModel | null = null;
     private view: PlayerView | null = null;
     private health: HealthController | null = null;
+    private abilities: readonly PlayerAbility[] = [];
 
     onLoad(): void {
         // The floor owns the coordinate space and dimensions used for movement bounds.
@@ -46,6 +55,7 @@ export class PlayerController extends Component {
             });
         this.view.render(this.model.x, this.model.y);
         this.health.initialize(this.maxHealth);
+        this.abilities = this.node.getComponents(ANY_PLAYER_ABILITY);
         this.node.on(HealthController.DIED, this.onDied, this);
     }
 
@@ -57,17 +67,44 @@ export class PlayerController extends Component {
         this.controls.start();
     }
 
-    onDisable(): void { this.controls.stop(); }
+    // Disabling only this controller, for example at game over, must also end abilities it no longer steps.
+    onDisable(): void {
+        this.controls.stop();
+        this.cancelAbilities();
+    }
 
     onDestroy(): void {
         this.controls.stop();
+        this.cancelAbilities();
         this.node.off(HealthController.DIED, this.onDied, this);
     }
 
+    // Runs before contact damage and projectiles apply damage in lateUpdate, so an ability started this frame protects this frame.
     update(deltaSeconds: number): void {
         if (!this.model || !this.view || this.health?.isDead) return;
-        this.model.move(this.controls.axis('left', 'right'), this.controls.axis('down', 'up'), deltaSeconds);
+        const intent: MovementIntent = {
+            horizontal: this.controls.axis('left', 'right'),
+            vertical: this.controls.axis('down', 'up'),
+        };
+        const abilityOffset = this.stepAbilities(intent, deltaSeconds);
+        if (abilityOffset) this.model.translate(abilityOffset.x, abilityOffset.y);
+        else this.model.move(intent.horizontal, intent.vertical, deltaSeconds);
         this.view.render(this.model.x, this.model.y);
+    }
+
+    /** Steps every enabled ability; the first offset in component order replaces walking. */
+    private stepAbilities(intent: MovementIntent, deltaSeconds: number): Point | null {
+        let offset: Point | null = null;
+        for (const ability of this.abilities) {
+            if (!ability.enabledInHierarchy) continue;
+            const abilityOffset = ability.step(intent, deltaSeconds);
+            if (!offset) offset = abilityOffset;
+        }
+        return offset;
+    }
+
+    private cancelAbilities(): void {
+        for (const ability of this.abilities) ability.cancel();
     }
 
     private onDied(): void {

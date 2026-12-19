@@ -54,7 +54,9 @@ export class CombatController extends Component implements CombatContext {
         const bounds = this.arenaBounds;
         this.enemyProjectiles = { bounds, getTargets: () => {
             const target = this.getTarget();
-            return target ? [target] : [];
+            // An intangible player is left out so bullets fly through instead of being absorbed.
+            // getTarget() still reports the player, so enemies keep chasing and aiming.
+            return target && !this.playerBody?.isIntangible ? [target] : [];
         } };
         const playerProjectiles: ProjectileContext = {
             bounds, getTargets: () => this.disposed ? [] : spawner.getLivingTargets(),

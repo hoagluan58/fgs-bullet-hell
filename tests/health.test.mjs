@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { HealthModel } from '../assets/scripts/combat/HealthModel.ts';
+
+// Cocos uses extensionless TypeScript imports; resolve them for Node's native TS runner.
+registerHooks({ resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith('.') && context.parentURL?.endsWith('.ts')) {
+        const url = new URL(`${specifier}.ts`, context.parentURL);
+        if (existsSync(url)) return nextResolve(url.href, context);
+    }
+    return nextResolve(specifier, context);
+} });
+
+const { HealthModel } = await import('../assets/scripts/combat/HealthModel.ts');
+const { EffectSources } = await import('../assets/scripts/combat/EffectSources.ts');
 
 test('health starts alive at its configured maximum', () => {
     for (const maxHealth of [1, 30, 100, Number.MAX_SAFE_INTEGER]) {
@@ -68,4 +81,54 @@ test('invalid damage fails without changing living or dead health', () => {
             assert.equal(health.currentHealth, lethal ? 0 : 30);
         }
     }
+});
+
+test('invulnerable health ignores valid damage until its source is cleared', () => {
+    const health = new HealthModel(30);
+    health.setInvulnerable('dash', true);
+    assert.equal(health.isInvulnerable, true);
+    assert.deepEqual(health.takeDamage(30), { damageApplied: 0, died: false });
+    assert.equal(health.currentHealth, 30);
+    assert.equal(health.isDead, false);
+    health.setInvulnerable('dash', false);
+    assert.deepEqual(health.takeDamage(10), { damageApplied: 10, died: false });
+    assert.equal(health.currentHealth, 20);
+});
+
+test('invulnerability lasts until every source is cleared', () => {
+    const health = new HealthModel(30);
+    health.setInvulnerable('dash', true);
+    health.setInvulnerable('shield', true);
+    health.setInvulnerable('dash', false);
+    assert.equal(health.takeDamage(10).damageApplied, 0);
+    health.setInvulnerable('shield', false);
+    assert.equal(health.takeDamage(10).damageApplied, 10);
+});
+
+test('invulnerability still rejects invalid damage and cannot revive the dead', () => {
+    const health = new HealthModel(30);
+    health.setInvulnerable('dash', true);
+    assert.throws(() => health.takeDamage(-1), /nonnegative safe integer/);
+    health.setInvulnerable('dash', false);
+    health.takeDamage(30);
+    health.setInvulnerable('dash', true);
+    assert.deepEqual(health.takeDamage(10), { damageApplied: 0, died: false });
+    assert.equal(health.isDead, true);
+});
+
+test('effect sources stay active while any source holds them and ignore repeats', () => {
+    const effect = new EffectSources();
+    assert.equal(effect.isActive, false);
+    effect.set('dash', true);
+    effect.set('dash', true);
+    effect.set('shield', true);
+    effect.set('dash', false);
+    assert.equal(effect.isActive, true);
+    effect.set('shield', false);
+    effect.set('shield', false);
+    assert.equal(effect.isActive, false);
+});
+
+test('effect sources reject an empty source name', () => {
+    assert.throws(() => new EffectSources().set('', true), /must not be empty/);
 });

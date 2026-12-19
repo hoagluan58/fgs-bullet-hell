@@ -27,9 +27,12 @@ export class PlayerModel {
     move(horizontal: MovementAxis, vertical: MovementAxis, deltaSeconds: number): void {
         if (deltaSeconds <= 0 || (horizontal === 0 && vertical === 0)) return;
         const distance = this.speedPixelsPerSecond * deltaSeconds / Math.hypot(horizontal, vertical);
-        this.positionX = Math.max(this.bounds.left,
-            Math.min(this.bounds.right, this.positionX + horizontal * distance));
-        this.positionY = Math.max(this.bounds.bottom,
-            Math.min(this.bounds.top, this.positionY + vertical * distance));
+        this.translate(horizontal * distance, vertical * distance);
+    }
+
+    /** Moves by an offset in pixels; each axis stops at its bound, so diagonal moves slide along walls. */
+    translate(deltaX: number, deltaY: number): void {
+        this.positionX = Math.max(this.bounds.left, Math.min(this.bounds.right, this.positionX + deltaX));
+        this.positionY = Math.max(this.bounds.bottom, Math.min(this.bounds.top, this.positionY + deltaY));
     }
 }

@@ -24,6 +24,7 @@ class Node {
     set parent(value) { this.removeFromParent(); this._parent = value; value?.children.push(this); }
     addComponent(Type) { const c = new Type(); c.node = this; this.components.push(c); return c; }
     getComponent(Type) { return this.components.find(c => c instanceof Type) ?? null; }
+    getComponents(Type) { return this.components.filter(c => c instanceof Type); }
     setPosition(x, y, z = 0) { this.position = { x, y, z }; }
     setSiblingIndex() {}
     getWorldPosition(out) {
@@ -43,7 +44,11 @@ class Node {
     }
     emit(event) { for (const c of [...(this.events.get(event) ?? [])]) c.callback.call(c.target); }
 }
-class Component { getComponent(Type) { return this.node.getComponent(Type); } }
+class Component {
+    enabled = true;
+    get enabledInHierarchy() { return this.enabled && this.node.activeInHierarchy; }
+    getComponent(Type) { return this.node.getComponent(Type); }
+}
 class UITransform extends Component {
     width = 896; height = 480; anchorX = 0.5; anchorY = 0.5;
     convertToNodeSpaceAR(position, out) {
@@ -51,8 +56,21 @@ class UITransform extends Component {
         return Object.assign(out, { x: position.x - world.x, y: position.y - world.y, z: 0 });
     }
 }
+class Color { constructor(r = 255, g = 255, b = 255, a = 255) { Object.assign(this, { r, g, b, a }); } }
+class Sprite extends Component { color = new Color(); }
+// Global keyboard input; tests emit key events through it.
+const input = {
+    listeners: [],
+    on(type, callback, target) { this.listeners.push({ type, callback, target }); },
+    off(type, callback, target) {
+        this.listeners = this.listeners.filter(l => l.type !== type || l.callback !== callback || l.target !== target);
+    },
+    emit(type, keyCode) { for (const l of [...this.listeners]) if (l.type === type) l.callback.call(l.target, { keyCode }); },
+};
+const Input = { EventType: { KEY_DOWN: 'keydown', KEY_UP: 'keyup' } };
+const KeyCode = { KEY_A: 65, KEY_D: 68, KEY_E: 69, KEY_S: 83, KEY_W: 87, SPACE: 32 };
 const cc = {
-    Component, Node, UITransform, Prefab: class {}, Vec3: class {},
+    Component, Node, UITransform, Prefab: class {}, Vec3: class {}, Color, Sprite, input, Input, KeyCode, Enum: values => values,
     isValid: node => node.valid,
     instantiate: prefab => prefab.create(),
     _decorator: { ccclass: () => Type => Type, property: () => () => {}, requireComponent: () => Type => Type },
@@ -82,6 +100,9 @@ const { SingleShotAttack } = load('enemy/behaviors/SingleShotAttack.ts');
 const { ProjectileController } = load('projectile/ProjectileController.ts');
 const { EnemySpawnController } = load('enemy/EnemySpawnController.ts');
 const { PlayerAutoShoot } = load('player/PlayerAutoShoot.ts');
+const { PlayerController } = load('player/PlayerController.ts');
+const { PlayerView } = load('player/PlayerView.ts');
+const { PlayerDash } = load('player/abilities/PlayerDash.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
 function target() {
     const node = new Node('Player');
@@ -221,7 +242,7 @@ test('spawner supplies context before activation, shares its population limit, a
     spawner.update(1); assert.equal(enemies.children.length, 2);
 });
 
-function arena(maxEnemies) {
+function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {}) {
     const floor = new Node('Floor'); floor.setPosition(400, 200);
     floor.addComponent(UITransform);
     const spawner = floor.addComponent(EnemySpawnController);
@@ -235,9 +256,23 @@ function arena(maxEnemies) {
     spawner.enemyPrefabs = [{ name: 'Enemy', data: createEnemy(), create: createEnemy }];
     spawner.maxEnemies = maxEnemies;
     const player = new Node('Player'); player.parent = floor;
-    const health = player.addComponent(HealthController); health.initialize(100);
+    const health = player.addComponent(HealthController);
     player.addComponent(CombatBody).radiusPixels = 24;
     const autoShoot = player.addComponent(PlayerAutoShoot); autoShoot.onLoad();
+    let controller = null;
+    let dash = null;
+    if (controlled) {
+        // Loads and enables the player as Cocos activation would; the controller initializes health.
+        const size = player.addComponent(UITransform); size.width = 48; size.height = 48;
+        player.addComponent(Sprite);
+        player.addComponent(PlayerView).onLoad();
+        controller = player.addComponent(PlayerController);
+        dash = player.addComponent(PlayerDash); dash.key = dashKey;
+        controller.onLoad(); dash.onLoad();
+        controller.onEnable(); dash.onEnable();
+    } else {
+        health.initialize(100);
+    }
     const combat = floor.addComponent(CombatController);
     const bullet = () => {
         const node = new Node('Bullet'); node.addComponent(CombatBody).radiusPixels = 4;
@@ -258,7 +293,7 @@ function arena(maxEnemies) {
         });
         return added;
     };
-    return { floor, spawner, player, health, autoShoot, combat, spawn,
+    return { floor, spawner, player, health, autoShoot, combat, controller, dash, spawn,
         enemies: () => container('Enemies'), bullets: () => container('Projectiles') };
 }
 const hp = node => node.getComponent(HealthController).currentHealth;
@@ -390,4 +425,195 @@ test('scene teardown leaves in-flight bullets harmless and stops new shots', () 
     const count = scene.bullets().length;
     scene.autoShoot.lateUpdate(0.5);
     assert.equal(scene.bullets().length, count);
+});
+
+const press = keyCode => { input.emit(Input.EventType.KEY_DOWN, keyCode); input.emit(Input.EventType.KEY_UP, keyCode); };
+const holdKey = keyCode => input.emit(Input.EventType.KEY_DOWN, keyCode);
+const releaseKey = keyCode => input.emit(Input.EventType.KEY_UP, keyCode);
+// Each test enables its own player; disable it afterwards so its key listeners do not leak.
+const dashScene = (t, maxEnemies = 1) => {
+    const scene = arena(maxEnemies, { controlled: true });
+    t.after(() => { scene.player.active = false; });
+    return scene;
+};
+const opacity = scene => scene.player.getComponent(Sprite).color.a;
+
+test('space dashes the player in the held direction, then walking resumes', t => {
+    const scene = dashScene(t);
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.15);
+    assert.equal(scene.player.position.x, 144);
+    scene.controller.update(0.1);
+    assert.equal(scene.player.position.x, 168);
+    releaseKey(KeyCode.KEY_D);
+});
+
+test('a dash stops at the wall, and a press during the cooldown is dropped', t => {
+    const scene = dashScene(t);
+    holdKey(KeyCode.KEY_W);
+    scene.controller.update(0.9);
+    assert.equal(scene.player.position.y, 216);
+    releaseKey(KeyCode.KEY_W);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.15);
+    assert.equal(scene.player.position.y, 216);
+    holdKey(KeyCode.KEY_S);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.5);
+    assert.equal(scene.player.position.y, 96);
+    assert.equal(scene.health.isInvulnerable, false);
+    scene.controller.update(0.5);
+    assert.equal(scene.health.isInvulnerable, false, 'a press made during the cooldown must not fire later');
+    releaseKey(KeyCode.KEY_S);
+});
+
+test('a dashing player is invulnerable and translucent only while dashing', t => {
+    const scene = dashScene(t);
+    holdKey(KeyCode.KEY_A);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.1);
+    assert.equal(scene.health.isInvulnerable, true);
+    assert.equal(opacity(scene), 128);
+    assert.deepEqual(scene.health.takeDamage(50), { damageApplied: 0, died: false });
+    scene.controller.update(0.1);
+    assert.equal(scene.health.isInvulnerable, false);
+    assert.equal(opacity(scene), 255);
+    assert.equal(scene.health.takeDamage(10).damageApplied, 10);
+    releaseKey(KeyCode.KEY_A);
+});
+
+test('enemy bullets fly through a dashing player and hit once the dash ends', t => {
+    const scene = dashScene(t);
+    scene.combat.start();
+    holdKey(KeyCode.KEY_D);
+    scene.controller.update(2);
+    releaseKey(KeyCode.KEY_D);
+    assert.equal(scene.player.position.x, 424);
+    // Dashing into the wall keeps the player in the bullet's path for the whole dash.
+    press(KeyCode.SPACE);
+    scene.controller.update(0.1);
+    // Starts overlapping the player (x = 424, radius 24) and is still overlapping after this step.
+    scene.combat.fireProjectile({ x: 410, y: 0 }, { x: 1, y: 0 });
+    flyAll(scene, 0.05);
+    assert.equal(scene.bullets().length, 1);
+    assert.equal(scene.health.currentHealth, 100);
+    assert.ok(scene.combat.getTarget(), 'enemies keep targeting a dashing player');
+    scene.controller.update(0.1);
+    flyAll(scene, 0.01);
+    assert.equal(scene.health.currentHealth, 90);
+    assert.equal(scene.bullets().length, 0);
+});
+
+test('contact damage is ignored during a dash while the chaser keeps its target', t => {
+    const scene = dashScene(t);
+    scene.combat.start();
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    releaseKey(KeyCode.KEY_D);
+    const chaser = enemy(scene.combat, [ContactDamage]);
+    chaser.setPosition(scene.player.position.x, 0);
+    chaser.getComponent(ContactDamage).lateUpdate(0.05);
+    assert.equal(scene.health.currentHealth, 100);
+    assert.notEqual(scene.combat.getTarget(), null);
+});
+
+test('auto-shoot keeps firing while the player dashes', t => {
+    const scene = dashScene(t);
+    scene.combat.start();
+    scene.spawn({ x: 200, y: 0 });
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.1);
+    releaseKey(KeyCode.KEY_D);
+    scene.autoShoot.lateUpdate(0.5);
+    assert.equal(scene.bullets().length, 1);
+    assert.deepEqual(scene.bullets()[0].position, { x: 96, y: 0, z: 0 });
+});
+
+test('disabling mid-dash clears invulnerability and opacity and readies the next dash', t => {
+    const scene = dashScene(t);
+    holdKey(KeyCode.KEY_W);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    scene.player.active = false;
+    assert.equal(scene.health.isInvulnerable, false);
+    assert.equal(opacity(scene), 255);
+    scene.player.active = true;
+    holdKey(KeyCode.KEY_W);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    assert.equal(scene.health.isInvulnerable, true);
+    releaseKey(KeyCode.KEY_W);
+});
+
+test('a dead player cannot dash', t => {
+    const scene = dashScene(t);
+    scene.health.takeDamage(100);
+    assert.equal(scene.player.active, false);
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.15);
+    assert.equal(scene.player.position.x, 0);
+    assert.equal(scene.health.isInvulnerable, false);
+    releaseKey(KeyCode.KEY_D);
+});
+
+test('a dash ending leaves other invulnerability sources in place', t => {
+    const scene = dashScene(t);
+    scene.health.setInvulnerable('shield', true);
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.2);
+    releaseKey(KeyCode.KEY_D);
+    assert.equal(scene.health.takeDamage(10).damageApplied, 0);
+    scene.health.setInvulnerable('shield', false);
+    assert.equal(scene.health.takeDamage(10).damageApplied, 10);
+});
+
+test('an invulnerable but tangible player absorbs enemy bullets without damage', t => {
+    const scene = dashScene(t);
+    scene.combat.start();
+    scene.health.setInvulnerable('shield', true);
+    scene.combat.fireProjectile({ x: -100, y: 0 }, { x: 1, y: 0 });
+    flyAll(scene, 1);
+    assert.equal(scene.bullets().length, 0);
+    assert.equal(scene.health.currentHealth, 100);
+});
+
+test('disabling only the controller ends an active dash', t => {
+    const scene = dashScene(t);
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    releaseKey(KeyCode.KEY_D);
+    scene.controller.onDisable();
+    assert.equal(scene.health.isInvulnerable, false);
+    assert.equal(scene.player.getComponent(CombatBody).isIntangible, false);
+    assert.equal(opacity(scene), 255);
+});
+
+test('a disabled ability component is not stepped', t => {
+    const scene = dashScene(t);
+    scene.dash.enabled = false;
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.1);
+    releaseKey(KeyCode.KEY_D);
+    assert.equal(scene.player.position.x, 24);
+    assert.equal(scene.health.isInvulnerable, false);
+});
+
+test('the dash key is configurable', t => {
+    const scene = arena(1, { controlled: true, dashKey: KeyCode.KEY_E });
+    t.after(() => { scene.player.active = false; });
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.1);
+    assert.equal(scene.player.position.x, 24);
+    press(KeyCode.KEY_E);
+    scene.controller.update(0.15);
+    assert.equal(scene.player.position.x, 168);
+    releaseKey(KeyCode.KEY_D);
 });
