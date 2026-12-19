@@ -196,6 +196,66 @@ test('segment entry reports the first contact fraction, initial overlap and tang
     assert.equal(segmentCircleEntry({ x: -80, y: 0 }, { x: -20, y: 0 }, origin, 10), null);
 });
 
+test('diagonal segments touching a circle exactly at its radius count as hits', () => {
+    // The line 3x + 4y = 25 is 5 from the origin; its closest point (3, 4) is the segment's midpoint.
+    assert.equal(segmentHitsCircle({ x: -37, y: 34 }, { x: 43, y: -26 }, origin, 5), true);
+    near(segmentCircleEntry({ x: -37, y: 34 }, { x: 43, y: -26 }, origin, 5), 0.5);
+    assert.equal(segmentHitsCircle({ x: -37, y: 34 }, { x: 43, y: -26 }, origin, 4.999), false);
+    // Here the closest point is the start, (3, 4), because the segment leads away.
+    assert.equal(segmentCircleEntry({ x: 3, y: 4 }, { x: 30, y: 40 }, origin, 5), 0);
+    assert.equal(segmentCircleEntry({ x: 3, y: 4 }, { x: 30, y: 40 }, origin, 4.999), null);
+});
+
+// The Math.hypot nearest-distance test used before collision switched to squared distances.
+function hypotSegmentHitsCircle(from, to, center, radius) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const lengthSquared = dx * dx + dy * dy;
+    const projection = lengthSquared > 0 ? ((center.x - from.x) * dx + (center.y - from.y) * dy) / lengthSquared : 0;
+    const t = Math.max(0, Math.min(1, projection));
+    return Math.hypot(from.x + t * dx - center.x, from.y + t * dy - center.y) <= radius;
+}
+
+function hypotSegmentCircleEntry(from, to, center, radius) {
+    if (!hypotSegmentHitsCircle(from, to, center, radius)) return null;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const fx = from.x - center.x;
+    const fy = from.y - center.y;
+    const startOutside = fx * fx + fy * fy - radius * radius;
+    const lengthSquared = dx * dx + dy * dy;
+    if (startOutside <= 0 || lengthSquared === 0) return 0;
+    const halfB = fx * dx + fy * dy;
+    const discriminant = Math.max(0, halfB * halfB - lengthSquared * startOutside);
+    return Math.max(0, Math.min(1, (-halfB - Math.sqrt(discriminant)) / lengthSquared));
+}
+
+test('swept collision matches the previous hypot results on 1,000 seeded arena-sized cases', () => {
+    let seed = 20261218;
+    const random = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
+    const point = () => ({ x: -480 + random() * 960, y: -270 + random() * 540 });
+    let hits = 0;
+    for (let trial = 0; trial < 1000; trial++) {
+        const from = point();
+        // Mostly frame-sized steps, with some long and zero-length segments.
+        const reach = trial % 10 === 0 ? 0 : trial % 10 === 1 ? 900 : 1 + random() * 40;
+        const angle = random() * Math.PI * 2;
+        const to = { x: from.x + Math.cos(angle) * reach, y: from.y + Math.sin(angle) * reach };
+        const center = { x: from.x - 60 + random() * 120, y: from.y - 60 + random() * 120 };
+        const radius = 4 + random() * 40;
+        const expected = hypotSegmentCircleEntry(from, to, center, radius);
+        const actual = segmentCircleEntry(from, to, center, radius);
+        assert.equal(segmentHitsCircle(from, to, center, radius), hypotSegmentHitsCircle(from, to, center, radius), `trial ${trial}`);
+        assert.equal(actual === null, expected === null, `trial ${trial}`);
+        if (expected !== null) {
+            hits++;
+            assert.ok(Math.abs(actual - expected) <= 1e-9, `trial ${trial}: ${actual} != ${expected}`);
+        }
+    }
+    // Guards the generator: both outcomes must be well represented for the comparison to mean anything.
+    assert.ok(hits > 200 && hits < 800, `hits ${hits}`);
+});
+
 test('bullets hit the earliest candidate along their path regardless of candidate order', () => {
     const far = { position: { x: 60, y: 0 }, radius: 10 };
     const nearer = { position: { x: 30, y: 0 }, radius: 10 };
