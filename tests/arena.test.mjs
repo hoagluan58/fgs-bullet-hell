@@ -24,14 +24,12 @@ test('walls enclose the floor without gaps and fit inside the design view', () =
     assert.ok(width > height, 'play area must be landscape rectangular');
     assert.deepEqual(floor._lpos, { __type__: 'cc.Vec3', x: 0, y: 0, z: 0 });
     const bounds = walls.map((wall) => {
-        const collider = component(wall, 'cc.BoxCollider2D');
-        assert.ok(collider?._enabled, `${wall._name} must have an enabled collider`);
-        assert.deepEqual(collider._size, component(wall, 'cc.UITransform')._contentSize);
+        const size = component(wall, 'cc.UITransform')._contentSize;
         const angle = wall._euler.z * Math.PI / 180;
-        const halfWidth = (Math.abs(Math.cos(angle)) * collider._size.width
-            + Math.abs(Math.sin(angle)) * collider._size.height) / 2;
-        const halfHeight = (Math.abs(Math.sin(angle)) * collider._size.width
-            + Math.abs(Math.cos(angle)) * collider._size.height) / 2;
+        const halfWidth = (Math.abs(Math.cos(angle)) * size.width
+            + Math.abs(Math.sin(angle)) * size.height) / 2;
+        const halfHeight = (Math.abs(Math.sin(angle)) * size.width
+            + Math.abs(Math.cos(angle)) * size.height) / 2;
         const box = {
             left: wall._lpos.x - halfWidth, right: wall._lpos.x + halfWidth,
             bottom: wall._lpos.y - halfHeight, top: wall._lpos.y + halfHeight,
@@ -53,6 +51,17 @@ test('walls enclose the floor without gaps and fit inside the design view', () =
         assert.ok(top.left <= side.left && top.right >= side.right);
         assert.ok(bottom.left <= side.left && bottom.right >= side.right);
     }
+});
+
+// Boundaries are arithmetic (movement clamps, projectiles test the floor bounds), so the build ships no 2D physics.
+test('walls are only drawn: no physics collider, and the 2D physics module is left out of the build', () => {
+    assert.ok(arena);
+    for (const wall of children(arena).slice(1)) {
+        assert.ok(!wall._components.some((ref) => /Collider|RigidBody/.test(scene[ref.__id__].__type__)), wall._name);
+    }
+    const { modules } = readJson('../settings/v2/packages/engine.json');
+    assert.equal(modules.cache['physics-2d']._value, false);
+    assert.deepEqual(modules.includeModules.filter((name) => name.startsWith('physics')), []);
 });
 
 test('arena uses the existing floor and wall sprite frames with preserved texture detail', () => {
