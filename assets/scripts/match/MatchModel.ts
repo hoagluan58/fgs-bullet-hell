@@ -20,6 +20,13 @@ export class MatchModel {
     /** Null while the match is running. */
     get outcome(): MatchOutcome | null { return this.result; }
 
+    /** Seconds left to survive, never negative. Stops changing once the match ends. */
+    get remainingSeconds(): number {
+        const remainingSeconds = this.survivalSeconds - this.elapsedSeconds;
+        // Matches the end rule in update, so a survived match never reports a roundoff sliver of time left.
+        return remainingSeconds > ROUNDOFF_TOLERANCE_SECONDS ? remainingSeconds : 0;
+    }
+
     /** Advances the clock. Returns 'survived' on the call that ends the match, otherwise null. */
     update(deltaSeconds: number): MatchOutcome | null {
         if (this.result || !Number.isFinite(deltaSeconds) || deltaSeconds < 0) return null;

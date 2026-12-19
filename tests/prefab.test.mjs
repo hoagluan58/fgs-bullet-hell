@@ -135,3 +135,99 @@ test('bullet prefab contains its flight configuration and independent visual chi
     const visual = prefab[root._children[0].__id__];
     assert.ok(visual._components.some(ref => prefab[ref.__id__].__type__ === scriptType('projectile/ProjectileView')));
 });
+
+const componentsOf = (file, node) => node._components.map(ref => file[ref.__id__]);
+const nodeNamed = (file, name) => file.find(entry => entry.__type__ === 'cc.Node' && entry._name === name);
+
+test('game scene HUD feeds its view from the match and the player', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const hud = nodeNamed(scene, 'HUD');
+    const components = componentsOf(scene, hud);
+    const controllers = components.filter(component => component.__type__ === scriptType('ui/hud/HudController'));
+    assert.equal(controllers.length, 1);
+    const [controller] = controllers;
+    assert.equal(controller._enabled, true);
+    assert.equal(scene[controller.match.__id__].__type__, scriptType('match/MatchController'));
+    assert.equal(scene[controller.player.__id__], scenePlayer(scene));
+    const view = scene[controller.view.__id__];
+    assert.equal(view.__type__, scriptType('ui/hud/HudView'));
+    assert.ok(components.includes(view));
+    assert.equal(scene[view.healthBar.__id__].__type__, 'cc.ProgressBar');
+    assert.equal(scene[view.healthLabel.__id__].__type__, 'cc.Label');
+    assert.equal(scene[view.timeLeftLabel.__id__].__type__, 'cc.Label');
+    const dial = scene[view.dashDial.__id__];
+    const FILLED = 3; const RADIAL = 2;
+    assert.deepEqual([dial.__type__, dial._type, dial._fillType], ['cc.Sprite', FILLED, RADIAL]);
+});
+
+test('game scene keeps its own UI apart from the world, with the match result shown through the UI router', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const canvas = nodeNamed(scene, 'Canvas');
+    assert.deepEqual(canvas._children.map(ref => scene[ref.__id__]._name), ['Camera', 'World', 'UI']);
+    assert.deepEqual(nodeNamed(scene, 'UI')._children.map(ref => scene[ref.__id__]._name), ['HUD', 'MatchResult']);
+    const results = componentsOf(scene, nodeNamed(scene, 'MatchResult'));
+    assert.deepEqual(results.map(component => component.__type__), [scriptType('ui/popups/MatchResultController')]);
+    assert.equal(scene[results[0].match.__id__].__type__, scriptType('match/MatchController'));
+});
+
+const UI_3D_LAYER = 1 << 23;
+
+test('game scene places the UI root prefab at its root, so the root can persist', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const sceneRoot = scene.find(entry => entry.__type__ === 'cc.Scene');
+    const prefabUuid = readJson('../assets/prefabs/UIRoot.prefab.meta').uuid;
+    const instances = sceneRoot._children.map(ref => scene[ref.__id__])
+        .filter(node => node._prefab && scene[node._prefab.__id__].asset?.__uuid__ === prefabUuid);
+    assert.equal(instances.length, 1);
+    assert.ok(!readJson('../assets/scenes/boot.scene').some(entry => entry.__type__ === scriptType('ui/core/UIRoot')),
+        'boot loads game at once, so the root comes with game');
+});
+
+test('UI root prefab is a canvas whose own camera draws only the UI layer, over each scene', () => {
+    const prefab = readJson('../assets/prefabs/UIRoot.prefab');
+    const uiRoot = prefab[prefab[0].data.__id__];
+    assert.equal(uiRoot._name, 'UIRoot');
+    const components = componentsOf(prefab, uiRoot);
+    const canvas = components.find(component => component.__type__ === 'cc.Canvas');
+    const camera = prefab[canvas._cameraComponent.__id__];
+    const gameCamera = readJson('../assets/scenes/game.scene').find(entry => entry.__type__ === 'cc.Camera');
+    const DEPTH_ONLY = 6;
+    assert.ok(camera._priority > gameCamera._priority);
+    assert.equal(camera._clearFlags, DEPTH_ONLY);
+    assert.equal(camera._visibility, UI_3D_LAYER);
+    assert.equal(gameCamera._visibility & UI_3D_LAYER, 0, 'the game camera must not draw the UI root');
+    const root = components.find(component => component.__type__ === scriptType('ui/core/UIRoot'));
+    const layers = [root.screenLayer, root.popupLayer, root.overlayLayer].map(ref => prefab[ref.__id__]);
+    assert.deepEqual(layers.map(layer => layer._name), ['Screen', 'Popup', 'Overlay']);
+    const order = uiRoot._children.map(ref => prefab[ref.__id__]);
+    assert.ok(order.indexOf(layers[0]) < order.indexOf(layers[1]) && order.indexOf(layers[1]) < order.indexOf(layers[2]),
+        'layers draw bottom to top');
+    for (const node of [uiRoot, ...layers]) assert.equal(node._layer, UI_3D_LAYER, node._name);
+    for (const entry of prefab.filter(item => item.__type__ === 'cc.Node')) {
+        assert.equal(prefab[prefab[entry._prefab.__id__].root.__id__], uiRoot);
+    }
+});
+
+for (const [name, title] of [['SurvivedPopup', 'SURVIVED'], ['GameOverPopup', 'GAME OVER']]) {
+    test(`${name} prefab blocks input below it and wires its restart button`, () => {
+        const prefab = readJson(`../assets/resources/ui/${name}.prefab`);
+        const root = prefab[prefab[0].data.__id__];
+        assert.equal(root._name, name);
+        const components = componentsOf(prefab, root);
+        assert.ok(components.some(component => component.__type__ === 'cc.BlockInputEvents'));
+        // A renderer's alpha fades its children in Cocos 3, so the dimming sprite sits on a sibling behind the panel.
+        assert.ok(!components.some(component => component.__type__ === 'cc.Sprite'));
+        assert.deepEqual(root._children.map(ref => prefab[ref.__id__]._name), ['Dim', 'Panel']);
+        const dim = componentsOf(prefab, nodeNamed(prefab, 'Dim')).find(component => component.__type__ === 'cc.Sprite');
+        assert.ok(dim._color.a < 255);
+        const popup = components.find(component => component.__type__ === scriptType('ui/popups/MatchResultPopup'));
+        const button = prefab[popup.restartButton.__id__];
+        assert.equal(button.__type__, 'cc.Button');
+        assert.equal(prefab[button.node.__id__]._name, 'RestartButton');
+        const titleLabel = componentsOf(prefab, nodeNamed(prefab, 'Title')).find(component => component.__type__ === 'cc.Label');
+        assert.equal(titleLabel._string, title);
+        for (const entry of prefab.filter(item => item.__type__ === 'cc.Node')) {
+            assert.equal(prefab[prefab[entry._prefab.__id__].root.__id__], root);
+        }
+    });
+}

@@ -38,6 +38,9 @@ export class PlayerDash extends PlayerAbility {
     private body: CombatBody | null = null;
     private view: PlayerView | null = null;
 
+    /** 0 while dashing and as the cooldown starts, rising to 1 when a dash is ready. 1 before load. */
+    get readiness(): number { return this.model?.readiness ?? 1; }
+
     onLoad(): void {
         this.health = this.getComponent(HealthController);
         this.body = this.getComponent(CombatBody);

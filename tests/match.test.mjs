@@ -69,3 +69,37 @@ test('invalid durations throw with the offending value', () => {
         assert.throws(() => new MatchModel(seconds), new RegExp(`received ${seconds}`));
     }
 });
+
+test('remaining time starts at the duration and falls as the clock runs', () => {
+    const match = new MatchModel(SURVIVAL_SECONDS);
+    assert.equal(match.remainingSeconds, SURVIVAL_SECONDS);
+    match.update(15);
+    assert.equal(match.remainingSeconds, 45);
+});
+
+test('remaining time is zero after surviving, even past the duration', () => {
+    const match = new MatchModel(SURVIVAL_SECONDS);
+    match.update(SURVIVAL_SECONDS + 5);
+    assert.equal(match.remainingSeconds, 0);
+});
+
+test('remaining time freezes at a defeat', () => {
+    const match = new MatchModel(SURVIVAL_SECONDS);
+    match.update(20);
+    match.defeat();
+    match.update(10);
+    assert.equal(match.remainingSeconds, 40);
+});
+
+test('invalid frame times leave the remaining time unchanged', () => {
+    const match = new MatchModel(SURVIVAL_SECONDS);
+    for (const delta of [Number.NaN, Number.POSITIVE_INFINITY, -1]) match.update(delta);
+    assert.equal(match.remainingSeconds, SURVIVAL_SECONDS);
+});
+
+test('remaining time is exactly zero when fractional frames survive', () => {
+    const match = new MatchModel(SURVIVAL_SECONDS);
+    for (let frame = 0; frame < FRAMES_TO_SURVIVE; frame++) match.update(FRAME_SECONDS);
+    assert.equal(match.outcome, 'survived');
+    assert.equal(match.remainingSeconds, 0);
+});

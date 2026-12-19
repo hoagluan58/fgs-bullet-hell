@@ -41,6 +41,11 @@ export class PlayerDashModel {
 
     get isDashing(): boolean { return this.dashRemainingSeconds > 0; }
 
+    /** 0 while dashing and as the cooldown starts, rising to 1 when the next dash is ready. */
+    get readiness(): number {
+        return this.isDashing ? 0 : 1 - this.cooldownRemainingSeconds / this.cooldownSeconds;
+    }
+
     /**
      * Advances one frame. Returns this frame's dash offset in pixels, or null when the player is not
      * dashing and should walk normally. Nonfinite or negative time changes nothing.

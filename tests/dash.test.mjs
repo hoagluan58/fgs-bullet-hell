@@ -159,3 +159,32 @@ test('translate clamps each axis to the bounds and slides along walls', () => {
     assert.equal(player.x, -424);
     assert.equal(player.y, -216);
 });
+
+test('readiness is full before any dash, even before the player has moved', () => {
+    assert.equal(createDash().readiness, 1);
+});
+
+test('readiness is zero while dashing and refills linearly over the cooldown', () => {
+    const dash = createDash();
+    dash.update(hold(1, 0, true), DURATION / 2);
+    assert.equal(dash.readiness, 0);
+    dash.update(idle, DURATION / 2);
+    near(dash.readiness, 0);
+    dash.update(idle, COOLDOWN / 2);
+    near(dash.readiness, 0.5);
+    dash.update(idle, COOLDOWN / 2);
+    assert.equal(dash.readiness, 1);
+});
+
+test('fractional frames refill readiness exactly to one when the cooldown ends', () => {
+    const dash = createDash();
+    travel(dash, hold(1, 0, true), 1 / 60, Math.round((DURATION + COOLDOWN) * 60));
+    assert.equal(dash.readiness, 1);
+});
+
+test('reset makes readiness full again', () => {
+    const dash = createDash();
+    dash.update(hold(1, 0, true), 1 / 60);
+    dash.reset();
+    assert.equal(dash.readiness, 1);
+});

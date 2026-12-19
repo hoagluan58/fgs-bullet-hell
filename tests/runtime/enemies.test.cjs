@@ -9,7 +9,7 @@ const ts = require(process.env.COCOS_TYPESCRIPT_PATH || 'typescript');
 class Node {
     constructor(name = '') {
         this.name = name; this.components = []; this.children = []; this.events = new Map();
-        this.position = { x: 0, y: 0, z: 0 }; this._active = true; this.valid = true;
+        this.position = { x: 0, y: 0, z: 0 }; this._active = true; this.valid = true; this.layer = 0;
     }
     get activeInHierarchy() { return this.active && (!this.parent || this.parent.activeInHierarchy); }
     get active() { return this._active; }
@@ -26,6 +26,7 @@ class Node {
     getComponent(Type) { return this.components.find(c => c instanceof Type) ?? null; }
     getComponents(Type) { return this.components.filter(c => c instanceof Type); }
     setPosition(x, y, z = 0) { this.position = { x, y, z }; }
+    addChild(child) { child.parent = this; }
     setSiblingIndex() {}
     getWorldPosition(out) {
         const parent = this.parent?.getWorldPosition({}) ?? { x: 0, y: 0, z: 0 };
@@ -36,6 +37,8 @@ class Node {
         this._parent = null;
     }
     destroy() { this.valid = false; this.destroyCalls = (this.destroyCalls ?? 0) + 1; }
+    // Like a scene unload, which destroys children before their parents' components and clears their events.
+    destroyImmediate() { this.valid = false; this.events = null; }
     on(event, callback, target) {
         const bucket = this.events.get(event) ?? []; bucket.push({ callback, target }); this.events.set(event, bucket);
     }
@@ -65,7 +68,10 @@ class UITransform extends Component {
     }
 }
 class Color { constructor(r = 255, g = 255, b = 255, a = 255) { Object.assign(this, { r, g, b, a }); } }
-class Sprite extends Component { color = new Color(); }
+class Sprite extends Component { color = new Color(); fillRange = 0; }
+class Label extends Component { string = ''; }
+class ProgressBar extends Component { progress = 0; }
+class Button extends Component { static EventType = { CLICK: 'click' }; }
 // Global keyboard input; tests emit key events through it.
 const input = {
     listeners: [],
@@ -76,16 +82,35 @@ const input = {
     emit(type, keyCode) { for (const l of [...this.listeners]) if (l.type === type) l.callback.call(l.target, { keyCode }); },
 };
 const Input = { EventType: { KEY_DOWN: 'keydown', KEY_UP: 'keyup' } };
-const KeyCode = { KEY_A: 65, KEY_D: 68, KEY_E: 69, KEY_S: 83, KEY_W: 87, SPACE: 32 };
+const KeyCode = { MOBILE_BACK: 6, ESCAPE: 27, KEY_A: 65, KEY_D: 68, KEY_E: 69, KEY_S: 83, KEY_W: 87, SPACE: 32 };
 // Records scene loads; a test finishes a load by calling its onLaunched callback.
 const director = {
     scene: { name: 'game' }, loads: [],
     getScene() { return this.scene; },
     loadScene(name, onLaunched) { this.loads.push({ name, onLaunched }); return true; },
+    persistRootNodes: [],
+    addPersistRootNode(node) { this.persistRootNodes.push(node); },
 };
 const loggedErrors = [];
+// Counts references like a Cocos asset; create() plays instantiate.
+class Prefab {
+    constructor(name = '', create = () => new Node(name)) { this.name = name; this.create = create; this.data = create(); this.refs = 0; }
+    addRef() { this.refs++; return this; }
+    decRef() { this.refs--; return this; }
+}
+// The resources bundle: a load waits until the test calls flush(), as an engine load completes later.
+const resources = {
+    assets: new Map(), requests: [],
+    load(path, type, done) { this.requests.push({ path, done }); },
+    flush() {
+        for (const { path, done } of this.requests.splice(0)) {
+            const asset = this.assets.get(path);
+            if (asset) done(null, asset); else done(new Error(`No resource at ${path}.`));
+        }
+    },
+};
 const cc = {
-    Component, Node, UITransform, Prefab: class {}, Vec3: class {}, Color, Sprite, input, Input, KeyCode, Enum: values => values,
+    Component, Node, UITransform, Prefab, Asset: class {}, resources, assetManager: { getBundle: () => null }, Vec3: class {}, Color, Sprite, Label, ProgressBar, Button, input, Input, KeyCode, Enum: values => values,
     director, error: (...args) => loggedErrors.push(args),
     isValid: node => node.valid,
     instantiate: prefab => prefab.create(),
@@ -862,4 +887,396 @@ test('restart without a running scene throws', t => {
     director.scene = null;
     t.after(() => { director.scene = running; });
     assert.throws(() => scene.match.restart(), /scene/);
+});
+
+const { HudView } = load('ui/hud/HudView.ts');
+const { HudController } = load('ui/hud/HudController.ts');
+const { MatchResultPopup } = load('ui/popups/MatchResultPopup.ts');
+const { MatchResultController } = load('ui/popups/MatchResultController.ts');
+
+function hudView() {
+    const view = new Node('HUD').addComponent(HudView);
+    view.healthBar = new Node('HealthBar').addComponent(ProgressBar);
+    view.healthLabel = new Node('HealthLabel').addComponent(Label);
+    view.timeLeftLabel = new Node('TimeLeft').addComponent(Label);
+    view.dashDial = new Node('DashDial').addComponent(Sprite);
+    view.onLoad();
+    return view;
+}
+const hudScene = t => {
+    const scene = matchScene(t);
+    const view = hudView();
+    const hud = view.node.addComponent(HudController);
+    hud.match = scene.match; hud.player = scene.player; hud.view = view;
+    hud.onLoad();
+    return { ...scene, hud, view };
+};
+const shown = view => ({ progress: view.healthBar.progress, health: view.healthLabel.string,
+    timeLeft: view.timeLeftLabel.string, dash: view.dashDial.fillRange });
+
+test('the HUD shows full health, the full countdown and a ready dash on its first frame', t => {
+    const scene = hudScene(t);
+    scene.hud.update();
+    assert.deepEqual(shown(scene.view), { progress: 1, health: '100 / 100', timeLeft: '1:00', dash: 1 });
+});
+
+test('the HUD follows damage and the match clock', t => {
+    const scene = hudScene(t);
+    scene.health.takeDamage(20);
+    scene.match.update(1.5);
+    scene.hud.update();
+    assert.deepEqual(shown(scene.view), { progress: 0.8, health: '80 / 100', timeLeft: '0:59', dash: 1 });
+});
+
+test('the dash dial empties on a dash and refills over the cooldown', t => {
+    const scene = hudScene(t);
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    releaseKey(KeyCode.KEY_D);
+    scene.hud.update();
+    assert.equal(scene.view.dashDial.fillRange, 0);
+    scene.controller.update(0.1 + 0.5);
+    scene.hud.update();
+    assert.equal(scene.view.dashDial.fillRange, 0.5);
+    scene.controller.update(0.5);
+    scene.hud.update();
+    assert.equal(scene.view.dashDial.fillRange, 1);
+});
+
+test('the HUD reads zero time once the player survives and an empty bar once the player dies', t => {
+    const survived = hudScene(t);
+    survived.match.update(60);
+    survived.hud.update();
+    assert.equal(survived.view.timeLeftLabel.string, '0:00');
+    const defeated = hudScene(t);
+    defeated.match.update(30);
+    defeated.health.takeDamage(100);
+    defeated.match.update(5);
+    defeated.hud.update();
+    assert.deepEqual(shown(defeated.view), { progress: 0, health: '0 / 100', timeLeft: '0:30', dash: 1 });
+});
+
+test('the HUD fails on load without its references or widgets', t => {
+    const scene = matchScene(t);
+    for (const missing of ['match', 'player', 'view']) {
+        const hud = new Node('HUD').addComponent(HudController);
+        Object.assign(hud, { match: scene.match, player: scene.player, view: hudView() }, { [missing]: null });
+        assert.throws(() => hud.onLoad(), /HudController/, missing);
+    }
+    const view = new Node('HUD').addComponent(HudView);
+    assert.throws(() => view.onLoad(), /dashDial/);
+});
+
+test('a popup without its restart button fails on load', () => {
+    assert.throws(() => new Node('Popup').addComponent(MatchResultPopup).onLoad(), /restartButton/);
+});
+
+test('a match tears down after its player node was destroyed first, as a scene unload does', t => {
+    const scene = matchScene(t);
+    scene.player.destroyImmediate();
+    assert.doesNotThrow(() => scene.match.onDestroy());
+});
+
+test('a popup tears down after its restart button was destroyed first, as a scene unload does', () => {
+    const popup = new Node('Popup').addComponent(MatchResultPopup);
+    popup.restartButton = new Node('Restart').addComponent(Button);
+    popup.onLoad();
+    popup.restartButton.node.destroyImmediate();
+    assert.doesNotThrow(() => popup.onDestroy());
+});
+
+const { UIView } = load('ui/core/UIView.ts');
+const { UIRouter } = load('ui/core/UIRouter.ts');
+const { UI_LAYERS } = load('ui/core/UIRoute.ts');
+const { UIRoot } = load('ui/core/UIRoot.ts');
+const { UIRoutes } = load('ui/UIRoutes.ts');
+const UI_2D_LAYER = 1 << 25;
+const UI_3D_LAYER = 1 << 23;
+// Lets pending promise callbacks run.
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+class TestView extends UIView {
+    opened = []; closedCount = 0;
+    onOpen(data) { this.opened.push(data); }
+    onClose() { this.closedCount++; }
+    choose(result) { this.close(result); }
+}
+class StickyView extends TestView { get closesOnBack() { return false; } }
+
+function routerScene() {
+    const layers = {};
+    for (const name of UI_LAYERS) { layers[name] = new Node(name); layers[name].layer = UI_3D_LAYER; }
+    const loads = [];
+    const router = new UIRouter(layers, prefabPath => new Promise((resolve, reject) => loads.push({ prefabPath, resolve, reject })));
+    const prefab = (view, name = 'View') => new Prefab(name, () => {
+        const root = new Node(name); root.layer = UI_2D_LAYER;
+        const child = new Node('Child'); child.layer = UI_2D_LAYER; child.parent = root;
+        root.addComponent(view);
+        return root;
+    });
+    // Finishes the load at index with the prefab, as AssetService would, and returns the handle.
+    const complete = async (index, asset) => {
+        const handle = { asset, released: 0, release() { this.released++; } };
+        loads[index].resolve(handle);
+        await tick();
+        return handle;
+    };
+    const shown = layer => layers[layer].children.filter(node => node.active);
+    return { layers, loads, router, prefab, complete, shown };
+}
+const route = (prefabPath, layer, view) => ({ prefabPath, layer, view });
+
+test('the router loads a view on open and shows it on its layer with the opener data', async () => {
+    const { router, loads, prefab, complete, shown } = routerScene();
+    router.open(route('ui/A', 'popup', TestView), { level: 3 });
+    assert.deepEqual(loads.map(load => load.prefabPath), ['ui/A']);
+    assert.deepEqual(shown('popup'), []);
+    await complete(0, prefab(TestView));
+    const [node] = shown('popup');
+    assert.deepEqual(node.getComponent(TestView).opened, [{ level: 3 }]);
+    assert.deepEqual([node.layer, node.children[0].layer], [UI_3D_LAYER, UI_3D_LAYER], 'drawn by the UI camera');
+});
+
+test('a view closing itself gives the opener its result and releases its prefab', async () => {
+    const { router, prefab, complete, shown } = routerScene();
+    const asset = prefab(TestView);
+    const handle = router.open(route('ui/A', 'popup', TestView));
+    const loaded = await complete(0, asset);
+    const view = shown('popup')[0].getComponent(TestView);
+    view.choose('accept');
+    assert.equal(await handle.result, 'accept');
+    assert.equal(view.closedCount, 1);
+    assert.deepEqual(shown('popup'), []);
+    assert.equal(view.node.valid, false);
+    assert.equal(loaded.released, 1);
+    assert.equal(asset.refs, 0);
+    view.choose('again');
+    assert.equal(view.closedCount, 1);
+});
+
+test('opening an open route returns its handle without loading it again', async () => {
+    const { router, loads, prefab, complete, shown } = routerScene();
+    const target = route('ui/A', 'popup', TestView);
+    const first = router.open(target);
+    assert.equal(router.open(target), first);
+    await complete(0, prefab(TestView));
+    assert.equal(router.open(target), first);
+    assert.equal(loads.length, 1);
+    assert.equal(shown('popup').length, 1);
+});
+
+test('the opener can dismiss a view, which resolves undefined', async () => {
+    const { router, prefab, complete, shown } = routerScene();
+    const handle = router.open(route('ui/A', 'popup', TestView));
+    const loaded = await complete(0, prefab(TestView));
+    handle.close();
+    handle.close();
+    assert.equal(await handle.result, undefined);
+    assert.deepEqual(shown('popup'), []);
+    assert.equal(loaded.released, 1);
+});
+
+test('a view dismissed while loading is never shown and its prefab is released on arrival', async () => {
+    const { router, prefab, complete, shown } = routerScene();
+    const handle = router.open(route('ui/A', 'popup', TestView));
+    handle.close();
+    assert.equal(await handle.result, undefined);
+    const loaded = await complete(0, prefab(TestView));
+    assert.deepEqual(shown('popup'), []);
+    assert.equal(loaded.released, 1);
+});
+
+test('a failed load rejects the result and the route can be opened again', async () => {
+    const { router, loads } = routerScene();
+    const target = route('ui/A', 'popup', TestView);
+    const handle = router.open(target);
+    loads[0].reject(new Error('missing prefab'));
+    await assert.rejects(handle.result, /missing prefab/);
+    assert.notEqual(router.open(target), handle);
+});
+
+test('a prefab without the route view rejects and is released', async () => {
+    const { router, prefab, complete, shown } = routerScene();
+    const handle = router.open(route('ui/A', 'popup', StickyView));
+    const rejected = assert.rejects(handle.result, /StickyView/);
+    const loaded = await complete(0, prefab(TestView));
+    await rejected;
+    assert.deepEqual(shown('popup'), []);
+    assert.equal(loaded.released, 1);
+});
+
+test('back dismisses the newest view on the highest layer first', async () => {
+    const { router, prefab, complete, shown } = routerScene();
+    const screen = router.open(route('ui/Screen', 'screen', TestView));
+    const older = router.open(route('ui/Older', 'popup', TestView));
+    const newer = router.open(route('ui/Newer', 'popup', TestView));
+    for (let i = 0; i < 3; i++) await complete(i, prefab(TestView));
+    const order = [];
+    for (const [name, handle] of [['screen', screen], ['older', older], ['newer', newer]]) handle.result.then(() => order.push(name));
+    while (router.back()) await tick();
+    assert.deepEqual(order, ['newer', 'older', 'screen']);
+    assert.deepEqual([...shown('screen'), ...shown('popup')], []);
+});
+
+test('a view that refuses back keeps it from the views below and stays open', async () => {
+    const { router, prefab, complete, shown } = routerScene();
+    router.open(route('ui/Popup', 'popup', TestView));
+    router.open(route('ui/Loading', 'overlay', StickyView));
+    await complete(0, prefab(TestView));
+    await complete(1, prefab(StickyView));
+    assert.equal(router.back(), true);
+    assert.equal(shown('overlay').length, 1);
+    assert.equal(shown('popup').length, 1);
+});
+
+test('back with nothing shown reports that nothing took it', () => {
+    const { router } = routerScene();
+    router.open(route('ui/Loading', 'overlay', TestView));
+    assert.equal(router.back(), false);
+});
+
+test('a disposed router dismisses every view and refuses new ones', async () => {
+    const { router, prefab, complete, shown } = routerScene();
+    const shownHandle = router.open(route('ui/A', 'popup', TestView));
+    const loadingHandle = router.open(route('ui/B', 'screen', TestView));
+    await complete(0, prefab(TestView));
+    router.dispose();
+    assert.deepEqual(await Promise.all([shownHandle.result, loadingHandle.result]), [undefined, undefined]);
+    assert.deepEqual(shown('popup'), []);
+    assert.throws(() => router.open(route('ui/C', 'popup', TestView)), /shut down/);
+});
+
+function uiRoot(t) {
+    const root = new Node('UIRoot').addComponent(UIRoot);
+    for (const name of UI_LAYERS) {
+        const layer = new Node(name); layer.layer = UI_3D_LAYER; layer.parent = root.node;
+        root[`${name}Layer`] = layer;
+    }
+    root.onLoad(); root.onEnable();
+    t.after(() => { root.onDisable(); root.onDestroy(); });
+    return root;
+}
+
+test('the UI root persists across scenes and serves the router until destroyed', t => {
+    assert.throws(() => UIRoot.router, /UIRoot prefab/);
+    const root = uiRoot(t);
+    assert.ok(director.persistRootNodes.includes(root.node));
+    assert.ok(UIRoot.router instanceof UIRouter);
+    root.onDisable(); root.onDestroy();
+    assert.throws(() => UIRoot.router, /UIRoot prefab/);
+});
+
+test('a UI root in a scene loaded later removes itself and leaves the running one in charge', t => {
+    const running = uiRoot(t);
+    const router = UIRoot.router;
+    const copy = new Node('UIRoot').addComponent(UIRoot);
+    copy.onLoad(); copy.onEnable();
+    assert.equal(copy.node.destroyCalls, 1);
+    assert.deepEqual(director.persistRootNodes.filter(node => node === copy.node), []);
+    copy.onDisable(); copy.onDestroy();
+    assert.equal(UIRoot.router, router);
+    assert.ok(running.node.valid);
+});
+
+test('a UI root without its layers fails on load', () => {
+    const root = new Node('UIRoot').addComponent(UIRoot);
+    assert.throws(() => root.onLoad(), /overlayLayer/);
+});
+
+function registerPopup(prefabPath, name) {
+    resources.assets.set(prefabPath, new Prefab(name, () => {
+        const node = new Node(name);
+        const popup = node.addComponent(MatchResultPopup);
+        popup.restartButton = new Node('Restart').addComponent(Button);
+        return node;
+    }));
+}
+registerPopup(UIRoutes.matchSurvived.prefabPath, 'SurvivedPopup');
+registerPopup(UIRoutes.matchDefeated.prefabPath, 'GameOverPopup');
+
+const resultScene = t => {
+    const scene = matchScene(t);
+    const root = uiRoot(t);
+    const results = new Node('MatchResult').addComponent(MatchResultController);
+    results.match = scene.match;
+    results.onLoad(); results.start();
+    t.after(() => results.onDestroy());
+    // Finishes resource loads, then loads the shown popups as Cocos activation would; the fake does not.
+    const openPopups = async () => {
+        await tick(); resources.flush(); await tick();
+        return root.popupLayer.children.filter(node => node.active).map(node => {
+            const popup = node.getComponent(MatchResultPopup);
+            if (!popup.loaded) { popup.onLoad(); popup.loaded = true; }
+            return popup;
+        });
+    };
+    return { ...scene, root, results, openPopups };
+};
+
+test('no result popup opens while the match is running', async t => {
+    const scene = resultScene(t);
+    scene.match.update(30);
+    assert.deepEqual(await scene.openPopups(), []);
+    assert.deepEqual(resources.requests, []);
+});
+
+test('surviving opens the survived popup on the UI root popup layer', async t => {
+    const scene = resultScene(t);
+    scene.match.update(60);
+    assert.deepEqual((await scene.openPopups()).map(popup => popup.node.name), ['SurvivedPopup']);
+});
+
+test('defeat opens the game over popup', async t => {
+    const scene = resultScene(t);
+    scene.health.takeDamage(100);
+    assert.deepEqual((await scene.openPopups()).map(popup => popup.node.name), ['GameOverPopup']);
+});
+
+test('restart closes the popup and restarts the match', async t => {
+    const scene = resultScene(t);
+    scene.match.update(60);
+    const [popup] = await scene.openPopups();
+    director.loads.length = 0;
+    popup.restartButton.node.emit(Button.EventType.CLICK);
+    await tick();
+    assert.deepEqual(director.loads.map(load => load.name), ['game']);
+    assert.deepEqual(await scene.openPopups(), []);
+    assert.equal(resources.assets.get(UIRoutes.matchSurvived.prefabPath).refs, 0);
+});
+
+test('back and escape cannot dismiss the result popup', async t => {
+    const scene = resultScene(t);
+    scene.match.update(60);
+    await scene.openPopups();
+    press(KeyCode.ESCAPE);
+    scene.root.update();
+    assert.equal((await scene.openPopups()).length, 1);
+});
+
+test('escape dismisses a view that allows back', async t => {
+    const root = uiRoot(t);
+    resources.assets.set('test/Plain', new Prefab('Plain', () => { const node = new Node('Plain'); node.addComponent(TestView); return node; }));
+    const handle = UIRoot.router.open(route('test/Plain', 'screen', TestView));
+    await tick(); resources.flush(); await tick();
+    press(KeyCode.ESCAPE);
+    root.update();
+    assert.equal(await handle.result, undefined);
+});
+
+test('a scene unloading with its result popup open closes the popup', async t => {
+    const scene = resultScene(t);
+    scene.match.update(60);
+    await scene.openPopups();
+    scene.results.onDestroy();
+    assert.deepEqual(await scene.openPopups(), []);
+});
+
+test('a result controller without its match fails on load, and outside boot fails on start', t => {
+    assert.throws(() => new Node('MatchResult').addComponent(MatchResultController).onLoad(), /match/);
+    const scene = matchScene(t);
+    const results = new Node('MatchResult').addComponent(MatchResultController);
+    results.match = scene.match;
+    results.onLoad();
+    assert.throws(() => results.start(), /UIRoot prefab/);
 });

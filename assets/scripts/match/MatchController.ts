@@ -1,4 +1,4 @@
-import { _decorator, Component, director, error, Node } from 'cc';
+import { _decorator, Component, director, error, isValid, Node } from 'cc';
 import { EventService } from '../../framework/services/event/EventService';
 import { SceneService } from '../../framework/services/scene/SceneService';
 import { CombatController } from '../combat/CombatController';
@@ -45,6 +45,9 @@ export class MatchController extends Component {
     /** Null while the match is running. */
     get result(): MatchResult | null { return this.matchResult; }
 
+    /** Seconds left to survive: the full survival time before load, and frozen once the match ends. */
+    get remainingSeconds(): number { return this.model?.remainingSeconds ?? this.survivalSeconds; }
+
     /** Calls the listener once when the match ends. Returns a function that unsubscribes. */
     onEnded(listener: (result: MatchResult) => void): () => void {
         return this.events.on('ended', listener);
@@ -79,7 +82,8 @@ export class MatchController extends Component {
     }
 
     onDestroy(): void {
-        this.player?.off(HealthController.DIED, this.onPlayerDied, this);
+        // A scene unload destroys the player, a descendant, before this component; its listeners went with it.
+        if (this.player && isValid(this.player)) this.player.off(HealthController.DIED, this.onPlayerDied, this);
         this.events.clear();
         this.scenes.dispose();
     }
