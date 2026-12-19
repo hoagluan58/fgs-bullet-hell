@@ -1,5 +1,11 @@
-import { directionTo, segmentHitsCircle } from '../combat/CombatGeometry';
+import { directionTo, segmentCircleEntry } from '../combat/CombatGeometry';
 import type { Bounds, Circle, Point } from '../combat/CombatGeometry';
+
+export interface ProjectileStep {
+    /** Index into the candidates passed to step, or null when nothing was hit. */
+    readonly hitIndex: number | null;
+    readonly finished: boolean;
+}
 
 /** Owns straight-line flight and termination. Damage and node lifetime belong to the caller. */
 export class ProjectileModel {
@@ -37,14 +43,18 @@ export class ProjectileModel {
 
     get position(): Point { return { ...this.currentPosition }; }
 
-    step(deltaSeconds: number, target: Circle | null): { readonly hit: boolean; readonly finished: boolean } {
-        if (this.finished) return { hit: false, finished: true };
-        if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) return { hit: false, finished: false };
+    /**
+     * Moves up to deltaSeconds, clipped by walls and lifetime first, then stops at the earliest
+     * candidate the swept body touches. Equal contact times keep candidate order.
+     */
+    step(deltaSeconds: number, candidates: readonly Circle[]): ProjectileStep {
+        if (this.finished) return { hitIndex: null, finished: true };
+        if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) return { hitIndex: null, finished: false };
         const { x, y } = this.currentPosition;
         if (x < this.bounds.left + this.radius || x > this.bounds.right - this.radius
             || y < this.bounds.bottom + this.radius || y > this.bounds.top - this.radius) {
             this.finished = true;
-            return { hit: false, finished: true };
+            return { hitIndex: null, finished: true };
         }
         const horizontalSeconds = this.velocity.x > 0 ? (this.bounds.right - this.radius - x) / this.velocity.x
             : this.velocity.x < 0 ? (this.bounds.left + this.radius - x) / this.velocity.x : Infinity;
@@ -52,11 +62,27 @@ export class ProjectileModel {
             : this.velocity.y < 0 ? (this.bounds.bottom + this.radius - y) / this.velocity.y : Infinity;
         const travelSeconds = Math.min(deltaSeconds, this.remainingSeconds, horizontalSeconds, verticalSeconds);
         const next = { x: x + this.velocity.x * travelSeconds, y: y + this.velocity.y * travelSeconds };
-        const hit = target !== null && segmentHitsCircle(this.currentPosition, next, target.position, this.radius + target.radius);
+        let hitIndex: number | null = null;
+        let hitFraction = Infinity;
+        for (let i = 0; i < candidates.length; i++) {
+            const candidate = candidates[i];
+            const fraction = segmentCircleEntry(this.currentPosition, next, candidate.position, this.radius + candidate.radius);
+            if (fraction !== null && fraction < hitFraction) {
+                hitIndex = i;
+                hitFraction = fraction;
+            }
+        }
+        if (hitIndex !== null) {
+            const hitSeconds = travelSeconds * hitFraction;
+            this.currentPosition = { x: x + this.velocity.x * hitSeconds, y: y + this.velocity.y * hitSeconds };
+            this.remainingSeconds -= hitSeconds;
+            this.finished = true;
+            return { hitIndex, finished: true };
+        }
         this.currentPosition = next;
         this.remainingSeconds -= travelSeconds;
-        this.finished = hit || this.remainingSeconds <= this.lifetimeToleranceSeconds
+        this.finished = this.remainingSeconds <= this.lifetimeToleranceSeconds
             || horizontalSeconds <= travelSeconds || verticalSeconds <= travelSeconds;
-        return { hit, finished: this.finished };
+        return { hitIndex: null, finished: this.finished };
     }
 }

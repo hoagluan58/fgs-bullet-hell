@@ -9,7 +9,7 @@ const scriptType = path => {
 };
 
 for (const [name, scripts, maxHealth] of [
-    ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody'], 100],
+    ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody', 'player/PlayerAutoShoot'], 100],
     ['ChaserEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage'], 30],
     ['ShooterEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/SingleShotAttack'], 30],
 ]) {
@@ -34,6 +34,13 @@ for (const [name, scripts, maxHealth] of [
         }
     });
 }
+
+test('player prefab configures auto-shoot range and interval', () => {
+    const prefab = readJson('../assets/prefabs/Player.prefab');
+    const autoShoot = prefab.find(entry => entry.__type__ === scriptType('player/PlayerAutoShoot'));
+    assert.equal(autoShoot.rangePixels, 300);
+    assert.equal(autoShoot.intervalSeconds, 0.5);
+});
 
 test('game scene links its player instance and enemy spawner to the actor prefabs', () => {
     const scene = readJson('../assets/scenes/game.scene');

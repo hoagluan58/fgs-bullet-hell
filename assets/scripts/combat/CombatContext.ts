@@ -9,3 +9,15 @@ export interface CombatContext {
     getTarget(): CombatTarget | null;
     fireProjectile(position: Point, direction: Point): void;
 }
+
+/** Supplied to the player's attacks: living enemies, and projectiles that can hit only enemies. Floor-local pixels. */
+export interface PlayerCombatContext {
+    getTargets(): readonly CombatTarget[];
+    fireProjectile(position: Point, direction: Point): void;
+}
+
+/** A projectile's arena and the living opponents it may hit. Allegiance is decided by whoever supplies the targets. */
+export interface ProjectileContext {
+    readonly bounds: Bounds;
+    getTargets(): readonly CombatTarget[];
+}

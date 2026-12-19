@@ -12,7 +12,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
     return nextResolve(specifier, context);
 } });
 
-const { circlesOverlap, segmentHitsCircle, directionTo } = await import('../assets/scripts/combat/CombatGeometry.ts');
+const { circlesOverlap, segmentHitsCircle, segmentCircleEntry, directionTo } = await import('../assets/scripts/combat/CombatGeometry.ts');
 const { ChaseModel } = await import('../assets/scripts/enemy/ChaseModel.ts');
 const { ContactDamageModel } = await import('../assets/scripts/enemy/ContactDamageModel.ts');
 const { ShotTimer } = await import('../assets/scripts/enemy/ShotTimer.ts');
@@ -115,33 +115,33 @@ test('bullets copy and normalize launch direction and travel straight', () => {
     const direction = { x: 2, y: 0 };
     const projectile = bullet(origin, direction);
     direction.y = 10;
-    projectile.step(0.25, null);
+    projectile.step(0.25, []);
     assert.deepEqual(projectile.position, { x: 25, y: 0 });
-    projectile.step(0.25, { position: { x: 0, y: 70 }, radius: 10 });
+    projectile.step(0.25, [{ position: { x: 0, y: 70 }, radius: 10 }]);
     assert.deepEqual(projectile.position, { x: 50, y: 0 });
 });
 
 test('fast bullets hit a crossed target once and cannot damage again', () => {
     const projectile = bullet({ x: -80, y: 0 });
     const target = { position: origin, radius: 24 };
-    assert.deepEqual(projectile.step(2, target), { hit: true, finished: true });
-    assert.deepEqual(projectile.step(2, target), { hit: false, finished: true });
+    assert.deepEqual(projectile.step(2, [target]), { hitIndex: 0, finished: true });
+    assert.deepEqual(projectile.step(2, [target]), { hitIndex: null, finished: true });
 });
 
 test('bullets expire at lifetime or wall before testing targets beyond those limits', () => {
     const short = bullet(origin, { x: 1, y: 0 }, 0.1);
-    assert.deepEqual(short.step(1, { position: { x: 60, y: 0 }, radius: 10 }), { hit: false, finished: true });
+    assert.deepEqual(short.step(1, [{ position: { x: 60, y: 0 }, radius: 10 }]), { hitIndex: null, finished: true });
     near(short.position.x, 10);
     const wall = bullet();
-    assert.deepEqual(wall.step(10, { position: { x: 150, y: 0 }, radius: 10 }), { hit: false, finished: true });
+    assert.deepEqual(wall.step(10, [{ position: { x: 150, y: 0 }, radius: 10 }]), { hitIndex: null, finished: true });
     near(wall.position.x, 96);
 });
 
 test('bullets continue without a living target and reject invalid launch configuration', () => {
     const projectile = bullet();
-    assert.deepEqual(projectile.step(0.1, null), { hit: false, finished: false });
+    assert.deepEqual(projectile.step(0.1, []), { hitIndex: null, finished: false });
     for (const dt of [-1, NaN, Infinity]) {
-        projectile.step(dt, null);
+        projectile.step(dt, []);
         near(projectile.position.x, 10);
     }
     assert.throws(() => bullet(origin, origin), /direction/i);
@@ -151,9 +151,58 @@ test('bullets continue without a living target and reject invalid launch configu
 test('projectile lifetime expires when fractional frames reach its configured duration', () => {
     const projectile = new ProjectileModel(origin, { x: 1, y: 0 }, 1, 4, 5, bounds);
     let result;
-    for (let i = 0; i < 300; i++) result = projectile.step(1 / 60, null);
+    for (let i = 0; i < 300; i++) result = projectile.step(1 / 60, []);
     assert.equal(result.finished, true);
     near(projectile.position.x, 5);
+});
+
+test('segment entry reports the first contact fraction, initial overlap and tangency', () => {
+    near(segmentCircleEntry({ x: -80, y: 0 }, { x: 80, y: 0 }, origin, 10), 70 / 160);
+    near(segmentCircleEntry({ x: 80, y: 0 }, { x: -80, y: 0 }, origin, 10), 70 / 160);
+    near(segmentCircleEntry({ x: -80, y: 10 }, { x: 80, y: 10 }, origin, 10), 0.5);
+    assert.equal(segmentCircleEntry({ x: 5, y: 0 }, { x: 80, y: 0 }, origin, 10), 0);
+    assert.equal(segmentCircleEntry({ x: 10, y: 0 }, { x: 80, y: 0 }, origin, 10), 0);
+    assert.equal(segmentCircleEntry(origin, origin, origin, 10), 0);
+    assert.equal(segmentCircleEntry({ x: -80, y: 11 }, { x: 80, y: 11 }, origin, 10), null);
+    assert.equal(segmentCircleEntry({ x: 20, y: 0 }, { x: 80, y: 0 }, origin, 10), null);
+    assert.equal(segmentCircleEntry({ x: -80, y: 0 }, { x: -20, y: 0 }, origin, 10), null);
+});
+
+test('bullets hit the earliest candidate along their path regardless of candidate order', () => {
+    const far = { position: { x: 60, y: 0 }, radius: 10 };
+    const nearer = { position: { x: 30, y: 0 }, radius: 10 };
+    for (const [candidates, expected] of [[[far, nearer], 1], [[nearer, far], 0]]) {
+        const projectile = bullet();
+        assert.deepEqual(projectile.step(1, candidates), { hitIndex: expected, finished: true });
+        near(projectile.position.x, 16);
+    }
+});
+
+test('a bystander crossing the path intercepts a shot aimed at another candidate', () => {
+    const projectile = bullet({ x: -80, y: 0 });
+    const aimed = { position: { x: 80, y: 0 }, radius: 10 };
+    const bystander = { position: { x: 0, y: 5 }, radius: 10 };
+    assert.deepEqual(projectile.step(0.5, [aimed, bystander]), { hitIndex: null, finished: false });
+    assert.deepEqual(projectile.step(2, [aimed, bystander]), { hitIndex: 1, finished: true });
+});
+
+test('equal contact times keep the first candidate and initial overlap beats later contact', () => {
+    const above = { position: { x: 30, y: 5 }, radius: 10 };
+    const below = { position: { x: 30, y: -5 }, radius: 10 };
+    assert.equal(bullet().step(1, [below, above]).hitIndex, 0);
+    assert.equal(bullet().step(1, [above, below]).hitIndex, 0);
+    const later = { position: { x: 40, y: 0 }, radius: 10 };
+    const overlapping = { position: { x: 5, y: 0 }, radius: 4 };
+    assert.equal(bullet().step(1, [later, overlapping]).hitIndex, 1);
+    assert.equal(bullet().step(1, [{ position: { x: 0, y: 14 }, radius: 10 }]).hitIndex, 0);
+});
+
+test('a wall or lifetime ends flight before candidates beyond them can be hit', () => {
+    const beyondLifetime = { position: { x: 40, y: 0 }, radius: 10 };
+    const short = bullet(origin, { x: 1, y: 0 }, 0.2);
+    assert.deepEqual(short.step(1, [beyondLifetime, { position: { x: 150, y: 0 }, radius: 10 }]), { hitIndex: null, finished: true });
+    const fast = new ProjectileModel({ x: -90, y: 0 }, { x: 1, y: 0 }, 100000, 4, 5, bounds);
+    assert.deepEqual(fast.step(1, [{ position: { x: 90, y: 0 }, radius: 10 }]), { hitIndex: 0, finished: true });
 });
 
 test('enemy selection chooses each type before placing it within its own footprint', () => {

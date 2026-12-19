@@ -1,9 +1,9 @@
-import { _decorator, Component, instantiate, Node, Prefab, UITransform } from 'cc';
+import { _decorator, Component, instantiate, isValid, Node, Prefab, UITransform } from 'cc';
 import { EnemySpawnModel } from './EnemySpawnModel';
 import { EnemyController } from './EnemyController';
 import { CombatBody } from '../combat/CombatBody';
 import { HealthController } from '../combat/HealthController';
-import type { CombatContext } from '../combat/CombatContext';
+import type { CombatContext, CombatTarget } from '../combat/CombatContext';
 import { RandomEnemyTypeSpawnRule } from './RandomEnemyTypeSpawnRule';
 import type { EnemySpawnPosition } from './RandomEnemyTypeSpawnRule';
 
@@ -82,6 +82,26 @@ export class EnemySpawnController extends Component {
                 throw error;
             }
         }
+    }
+
+    /**
+     * Snapshot of active, living enemies with copied positions. Positions are the enemies' local
+     * coordinates, which equal floor-local pixels because the container sits unscaled and unrotated
+     * at the floor origin.
+     */
+    getLivingTargets(): CombatTarget[] {
+        if (!this.enemies || !isValid(this.enemies, true)) return [];
+        const targets: CombatTarget[] = [];
+        for (const enemy of this.enemies.children) {
+            if (!isValid(enemy, true) || !enemy.activeInHierarchy) continue;
+            // EnemyController reports dead until its onLoad has initialized health.
+            const actor = enemy.getComponent(EnemyController);
+            const health = enemy.getComponent(HealthController);
+            const body = enemy.getComponent(CombatBody);
+            if (!actor || actor.isDead || !health || !body) continue;
+            targets.push({ position: { x: enemy.position.x, y: enemy.position.y }, radius: body.radiusPixels, health });
+        }
+        return targets;
     }
 
     onDestroy(): void {

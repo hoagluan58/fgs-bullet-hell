@@ -1,14 +1,15 @@
 import { _decorator, Component, instantiate, isValid, Node, Prefab, UITransform, Vec3 } from 'cc';
 import { EnemySpawnController } from '../enemy/EnemySpawnController';
+import { PlayerAutoShoot } from '../player/PlayerAutoShoot';
 import { ProjectileController } from '../projectile/ProjectileController';
 import { CombatBody } from './CombatBody';
-import type { CombatContext, CombatTarget } from './CombatContext';
+import type { CombatContext, CombatTarget, PlayerCombatContext, ProjectileContext } from './CombatContext';
 import type { Bounds, Point } from './CombatGeometry';
 import { HealthController } from './HealthController';
 
 const { ccclass, property, requireComponent } = _decorator;
 
-/** Scene composition root: supplies target access and projectile creation to enemy behaviors. */
+/** Scene composition root: supplies target access and projectile creation to enemy behaviors and the player. */
 @ccclass('CombatController')
 @requireComponent([UITransform, EnemySpawnController])
 export class CombatController extends Component implements CombatContext {
@@ -23,6 +24,7 @@ export class CombatController extends Component implements CombatContext {
     private playerBody: CombatBody | null = null;
     private projectiles: Node | null = null;
     private arenaBounds: Bounds | null = null;
+    private enemyProjectiles: ProjectileContext | null = null;
     private disposed = false;
     private readonly targetWorld = new Vec3();
     private readonly targetLocal = new Vec3();
@@ -33,8 +35,9 @@ export class CombatController extends Component implements CombatContext {
         const spawner = this.getComponent(EnemySpawnController);
         this.playerHealth = this.player?.getComponent(HealthController) ?? null;
         this.playerBody = this.player?.getComponent(CombatBody) ?? null;
-        if (!this.floor || !spawner || !this.playerHealth || !this.playerBody) {
-            throw new Error('Combat requires a floor UITransform, EnemySpawnController and a player with HealthController and CombatBody.');
+        const autoShoot = this.player?.getComponent(PlayerAutoShoot) ?? null;
+        if (!this.floor || !spawner || !this.playerHealth || !this.playerBody || !autoShoot) {
+            throw new Error('Combat requires a floor UITransform, EnemySpawnController and a player with HealthController, CombatBody and PlayerAutoShoot.');
         }
         if (!this.bulletPrefab?.data.getComponent(ProjectileController) || !this.bulletPrefab.data.getComponent(CombatBody)) {
             throw new Error('Combat requires a bullet prefab with ProjectileController and CombatBody on its root.');
@@ -48,7 +51,20 @@ export class CombatController extends Component implements CombatContext {
         this.projectiles = new Node('Projectiles');
         this.projectiles.layer = this.node.layer;
         this.projectiles.parent = this.node;
+        const bounds = this.arenaBounds;
+        this.enemyProjectiles = { bounds, getTargets: () => {
+            const target = this.getTarget();
+            return target ? [target] : [];
+        } };
+        const playerProjectiles: ProjectileContext = {
+            bounds, getTargets: () => this.disposed ? [] : spawner.getLivingTargets(),
+        };
+        const playerContext: PlayerCombatContext = {
+            getTargets: playerProjectiles.getTargets,
+            fireProjectile: (position, direction) => this.spawnProjectile(position, direction, playerProjectiles),
+        };
         spawner.initialize(this);
+        autoShoot.initialize(playerContext);
     }
 
     get bounds(): Bounds {
@@ -63,7 +79,12 @@ export class CombatController extends Component implements CombatContext {
         return { position: { x: position.x, y: position.y }, radius: this.playerBody.radiusPixels, health: this.playerHealth };
     }
 
+    /** Enemy shots; they can hit only the player. */
     fireProjectile(position: Point, direction: Point): void {
+        if (this.enemyProjectiles) this.spawnProjectile(position, direction, this.enemyProjectiles);
+    }
+
+    private spawnProjectile(position: Point, direction: Point, targets: ProjectileContext): void {
         if (this.disposed || !this.projectiles || !this.bulletPrefab) return;
         const bullet = instantiate(this.bulletPrefab);
         bullet.active = false;
@@ -73,7 +94,7 @@ export class CombatController extends Component implements CombatContext {
             throw new Error('Instantiated bullet requires ProjectileController.');
         }
         try {
-            controller.initialize(position, direction, this);
+            controller.initialize(position, direction, targets);
             bullet.parent = this.projectiles;
             bullet.active = true;
         } catch (error) {

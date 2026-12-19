@@ -28,3 +28,22 @@ export function segmentHitsCircle(from: Point, to: Point, center: Point, radius:
     const t = Math.max(0, Math.min(1, projection));
     return Math.hypot(from.x + t * dx - center.x, from.y + t * dy - center.y) <= radius;
 }
+
+/**
+ * Fraction of the segment (0…1) at which it first touches the circle, or null when it never does.
+ * Initial overlap and tangency report contact, consistently with segmentHitsCircle.
+ */
+export function segmentCircleEntry(from: Point, to: Point, center: Point, radius: number): number | null {
+    if (!segmentHitsCircle(from, to, center, radius)) return null;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const fx = from.x - center.x;
+    const fy = from.y - center.y;
+    const startOutside = fx * fx + fy * fy - radius * radius;
+    const lengthSquared = dx * dx + dy * dy;
+    if (startOutside <= 0 || lengthSquared === 0) return 0;
+    const halfB = fx * dx + fy * dy;
+    // Clamp roundoff at tangency, where the discriminant is mathematically zero.
+    const discriminant = Math.max(0, halfB * halfB - lengthSquared * startOutside);
+    return Math.max(0, Math.min(1, (-halfB - Math.sqrt(discriminant)) / lengthSquared));
+}

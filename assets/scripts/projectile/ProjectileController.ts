@@ -1,6 +1,6 @@
 import { _decorator, Component } from 'cc';
 import { CombatBody } from '../combat/CombatBody';
-import type { CombatContext } from '../combat/CombatContext';
+import type { ProjectileContext } from '../combat/CombatContext';
 import type { Point } from '../combat/CombatGeometry';
 import { ProjectileModel } from './ProjectileModel';
 
@@ -19,10 +19,10 @@ export class ProjectileController extends Component {
     lifetimeSeconds = 5;
 
     private model: ProjectileModel | null = null;
-    private context: CombatContext | null = null;
+    private context: ProjectileContext | null = null;
 
     /** Configure once before activation. The projectile never retains the shooter's node. */
-    initialize(position: Point, direction: Point, context: CombatContext): void {
+    initialize(position: Point, direction: Point, context: ProjectileContext): void {
         if (this.model) throw new Error('Projectile is already initialized.');
         const body = this.getComponent(CombatBody);
         if (!body) throw new Error('Projectile requires CombatBody.');
@@ -37,11 +37,12 @@ export class ProjectileController extends Component {
 
     lateUpdate(deltaSeconds: number): void {
         if (!this.model || !this.context) return;
-        const target = this.context.getTarget();
-        const result = this.model.step(deltaSeconds, target);
+        // Damage the exact candidate the model hit; querying again could return a different list.
+        const targets = this.context.getTargets();
+        const result = this.model.step(deltaSeconds, targets);
         const position = this.model.position;
         this.node.setPosition(position.x, position.y, this.node.position.z);
-        if (result.hit && target) target.health.takeDamage(this.damage);
+        if (result.hitIndex !== null) targets[result.hitIndex].health.takeDamage(this.damage);
         if (result.finished) {
             this.node.active = false;
             this.node.removeFromParent();
