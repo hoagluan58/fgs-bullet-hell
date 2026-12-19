@@ -1944,6 +1944,32 @@ test('the gameplay config source configures every scene component before it load
     assert.equal(scene.dash.readiness, 1);
 });
 
+test('the HUD waits for player health while gameplay config loads, then shows live values', async t => {
+    const scene = configuredScene();
+    const view = hudView();
+    const hud = view.node.addComponent(HudController);
+    Object.assign(hud, { match: scene.match, player: scene.player, view });
+    scene.source.onLoad();
+    hud.onLoad();
+    const beforeLoad = shown(view);
+    for (let frame = 0; frame < 3; frame++) hud.update();
+    assert.deepEqual(shown(view), beforeLoad);
+
+    await flushResources();
+    await new Promise(setImmediate);
+    t.after(() => scene.match.onDestroy());
+    scene.match.onLoad();
+    scene.controller.onLoad();
+    scene.dash.onLoad();
+    hud.update();
+    assert.deepEqual(shown(view), { progress: 1, health: '100 / 100', timeLeft: '1:00', dash: 1 });
+
+    scene.player.getComponent(HealthController).takeDamage(20);
+    scene.match.update(1.5);
+    hud.update();
+    assert.deepEqual(shown(view), { progress: 0.8, health: '80 / 100', timeLeft: '0:59', dash: 1 });
+});
+
 test('failed gameplay config loading leaves the world inactive with a diagnostic', async () => {
     const scene = configuredScene();
     resources.assets.delete('config/player');

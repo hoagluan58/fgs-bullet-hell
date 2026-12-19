@@ -26,6 +26,7 @@ export class HudController extends Component {
     view: HudView | null = null;
 
     private presenter: HudPresenter | null = null;
+    private health: HealthController | null = null;
 
     onLoad(): void {
         const match = this.match;
@@ -34,6 +35,7 @@ export class HudController extends Component {
         if (!match || !health || !dash || !this.view) {
             throw new Error(`HudController on "${this.node.name}" needs a match, a view and a player with HealthController and PlayerDash.`);
         }
+        this.health = health;
         // Getters, so the presenter reads live values without a new object every frame.
         const state: HudState = {
             get currentHealth() { return health.currentHealth; },
@@ -44,8 +46,9 @@ export class HudController extends Component {
         this.presenter = new HudPresenter(state, this.view);
     }
 
-    // update runs after every onLoad, when the player's health has been initialized.
+    // The UI stays active while GameplayConfigSource suspends the world during async loading.
     update(): void {
+        if (!this.health?.isInitialized) return;
         this.presenter?.present();
     }
 }

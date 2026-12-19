@@ -36,6 +36,9 @@ export class HealthController extends Component {
         this.model = new HealthModel(maxHealth);
     }
 
+    /** Whether actor setup has supplied health; safe to read while gameplay config is loading. */
+    get isInitialized(): boolean { return this.model !== null; }
+
     get maxHealth(): number { return this.health.maxHealth; }
     get currentHealth(): number { return this.health.currentHealth; }
     get isDead(): boolean { return this.health.isDead; }
