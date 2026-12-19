@@ -108,6 +108,26 @@ test('shooting resets while no target exists and handles fractional intervals co
     for (const interval of [0, -1, NaN, Infinity]) assert.throws(() => new ShotTimer(interval), /interval/i);
 });
 
+test('shot charge rises across the interval and restarts from the carried remainder after a shot', () => {
+    const timer = new ShotTimer(2);
+    assert.equal(timer.progress, 0);
+    timer.update(0.5, true);
+    near(timer.progress, 0.25);
+    timer.update(1, true);
+    near(timer.progress, 0.75);
+    assert.equal(timer.update(1, true), true);
+    near(timer.progress, 0.25);
+});
+
+test('shot charge drops to zero when the target is lost and ignores invalid frame times', () => {
+    const timer = new ShotTimer(1);
+    timer.update(0.6, true);
+    for (const dt of [-1, NaN, Infinity]) timer.update(dt, true);
+    near(timer.progress, 0.6);
+    timer.update(0.1, false);
+    assert.equal(timer.progress, 0);
+});
+
 const bullet = (position = origin, direction = { x: 1, y: 0 }, lifetime = 5) =>
     new ProjectileModel(position, direction, 100, 4, lifetime, bounds);
 

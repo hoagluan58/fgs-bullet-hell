@@ -10,6 +10,9 @@ export class ShotTimer {
         this.intervalSeconds = intervalSeconds;
     }
 
+    /** How far the next shot has charged, from 0 just after a shot or a lost target, rising toward 1. */
+    get progress(): number { return Math.min(this.elapsedSeconds / this.intervalSeconds, 1); }
+
     update(deltaSeconds: number, hasTarget: boolean): boolean {
         if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) return false;
         if (!hasTarget) {

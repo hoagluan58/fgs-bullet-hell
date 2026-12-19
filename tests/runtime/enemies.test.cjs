@@ -10,6 +10,7 @@ class Node {
     constructor(name = '') {
         this.name = name; this.components = []; this.children = []; this.events = new Map();
         this.position = { x: 0, y: 0, z: 0 }; this._active = true; this.valid = true; this.layer = 0;
+        this.angle = 0; this.scale = { x: 1, y: 1, z: 1 };
     }
     get activeInHierarchy() { return this.active && (!this.parent || this.parent.activeInHierarchy); }
     get active() { return this._active; }
@@ -33,6 +34,7 @@ class Node {
         return null;
     }
     setPosition(x, y, z = 0) { this.position = { x, y, z }; }
+    setScale(x, y = x, z = 1) { this.scale = { x, y, z }; }
     addChild(child) { child.parent = this; }
     getSiblingIndex() { return this.parent ? this.parent.children.indexOf(this) : 0; }
     setSiblingIndex(index) {
@@ -168,6 +170,10 @@ const { SpriteTint } = load('fx/SpriteTint.ts');
 const { HitFlash } = load('fx/HitFlash.ts');
 const { PlayerDashVisual } = load('player/visuals/PlayerDashVisual.ts');
 const { PlayerDeathEffect } = load('player/visuals/PlayerDeathEffect.ts');
+const { PopScale } = load('fx/PopScale.ts');
+const { EnemyEffects } = load('enemy/visuals/EnemyEffects.ts');
+const { ChaserVisual } = load('enemy/visuals/ChaserVisual.ts');
+const { ShooterVisual } = load('enemy/visuals/ShooterVisual.ts');
 const { MatchController } = load('match/MatchController.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
 // Instances are named after the prefab, so tests can tell which prefab each shot used.
@@ -226,6 +232,33 @@ test('stationary shooter waits for its interval and captures a new direction for
     node.getComponent(HealthController).takeDamage(30);
     attack.update(10); assert.equal(player.shots.length, 2);
     assert.equal(node.destroyCalls, 1);
+});
+
+test('a shooter reports its charge and announces each shot with its direction', () => {
+    const player = target();
+    const node = enemy(player.context, [SingleShotAttack]); node.setPosition(100, 0);
+    const attack = node.getComponent(SingleShotAttack);
+    const fired = [];
+    node.on(SingleShotAttack.FIRED, direction => fired.push(direction));
+    attack.update(1.5);
+    assert.equal(attack.chargeProgress, 0.75);
+    assert.equal(fired.length, 0);
+    attack.update(0.5);
+    assert.deepEqual(fired, [{ x: -1, y: 0 }]);
+    assert.equal(attack.chargeProgress, 0);
+    player.health.takeDamage(100);
+    attack.update(0.5);
+    assert.equal(attack.chargeProgress, 0, 'losing the target resets the charge');
+});
+
+test('a skipped shot is not announced, and the charge reads zero before load', () => {
+    const player = target();
+    const node = enemy(player.context, [SingleShotAttack]);
+    const fired = [];
+    node.on(SingleShotAttack.FIRED, direction => fired.push(direction));
+    node.getComponent(SingleShotAttack).update(2);
+    assert.equal(fired.length, 0, 'coincident positions skip the shot');
+    assert.equal(new SingleShotAttack().chargeProgress, 0);
 });
 
 test('movement and shooting compose without changing the enemy controller', () => {
@@ -1345,7 +1378,7 @@ test('a projectile turns its art, not its root, to its travel direction', () => 
         flight.initialize({ x: 0, y: 0 }, direction, { bounds, halted: false, getTargets: () => [] });
         view.start();
         near(art.angle, angle);
-        assert.equal(node.angle, undefined);
+        assert.equal(node.angle, 0, 'the root stays unrotated');
     }
 });
 
@@ -1523,4 +1556,155 @@ test('sprite tint restores the resting color as each override clears', () => {
     spriteTint.setFlash(null);
     assert.deepEqual(color(), { r: 10, g: 20, b: 30, a: 200 });
     for (const alpha of [-1, 256, 1.5, Number.NaN]) assert.throws(() => spriteTint.setAlpha(alpha), /integer from 0 to 255/);
+});
+
+// Builds an enemy's art as its prefab does: the Visual child turns and scales; its Body child holds the tinted sprite.
+function enemyArt(node) {
+    const art = new Node('Visual'); art.parent = node;
+    const body = new Node('Body'); body.parent = art;
+    body.addComponent(Sprite);
+    const tint = body.addComponent(SpriteTint); tint.onLoad();
+    return { art, body, tint };
+}
+const rgb = node => { const { r, g, b } = node.getComponent(Sprite).color; return { r, g, b }; };
+
+test('an enemy hit flash tints the sprite on its body child and restores it', () => {
+    const node = enemy(target().context, []);
+    const { body, tint } = enemyArt(node);
+    const flash = node.addComponent(HitFlash);
+    flash.tint = tint; flash.color = new Color(255, 60, 60); flash.durationSeconds = 0.1;
+    flash.onLoad();
+    node.getComponent(HealthController).takeDamage(10);
+    assert.deepEqual(rgb(body), { r: 255, g: 60, b: 60 });
+    flash.update(0.1);
+    assert.deepEqual(rgb(body), { r: 255, g: 255, b: 255 });
+});
+
+test('a hit flash with no sprite tint to drive fails on load', () => {
+    const node = new Node('Actor'); node.addComponent(HealthController);
+    assert.throws(() => node.addComponent(HitFlash).onLoad(), /SpriteTint/);
+});
+
+test('an enemy pops in when it loads and swells on each damaging hit', () => {
+    const node = enemy(target().context, []);
+    const { art } = enemyArt(node);
+    const pop = node.addComponent(PopScale);
+    Object.assign(pop, { target: art, popSeconds: 0.2, punchSeconds: 0.1, punchScale: 1.3 });
+    pop.onLoad();
+    near(art.scale.x, 0);
+    pop.update(0.2);
+    assert.deepEqual(art.scale, { x: 1, y: 1, z: 1 });
+    node.getComponent(HealthController).takeDamage(10);
+    near(art.scale.x, 1.3);
+    pop.update(0.1);
+    assert.deepEqual(art.scale, { x: 1, y: 1, z: 1 });
+    pop.onDestroy();
+    node.getComponent(HealthController).takeDamage(10);
+    assert.equal(art.scale.x, 1, 'a destroyed pop no longer listens');
+});
+
+test('enemy effects play its arrival and death in the floor, never in the enemy container', () => {
+    const floor = new Node('Floor');
+    const enemies = new Node('Enemies'); enemies.parent = floor;
+    const node = enemy(target().context, []); node.parent = enemies; node.setPosition(40, -20);
+    const effects = node.addComponent(EnemyEffects);
+    effects.arrivalEffect = new Prefab('Arrival'); effects.deathEffect = new Prefab('Explosion');
+    effects.onLoad(); effects.start();
+    const placed = name => floor.children.filter(child => child.name === name).map(child => child.position);
+    assert.deepEqual(placed('Arrival'), [{ x: 40, y: -20, z: 0 }]);
+    node.getComponent(HealthController).takeDamage(10);
+    assert.deepEqual(placed('Explosion'), [], 'only the lethal hit explodes');
+    node.getComponent(HealthController).takeDamage(20);
+    assert.deepEqual(placed('Explosion'), [{ x: 40, y: -20, z: 0 }]);
+    assert.equal(enemies.children.length, 0, 'effects never count toward the enemy limit');
+});
+
+test('enemy effects need a death effect; the arrival effect is optional', () => {
+    const node = enemy(target().context, []);
+    assert.throws(() => node.addComponent(EnemyEffects).onLoad(), /death effect/);
+    const floor = new Node('Floor'); const enemies = new Node('Enemies'); enemies.parent = floor; node.parent = enemies;
+    const effects = node.addComponent(EnemyEffects); effects.deathEffect = new Prefab('Explosion');
+    effects.onLoad(); effects.start();
+    assert.equal(floor.children.length, 1, 'no arrival effect is spawned without one');
+});
+
+function chaserVisual(node) {
+    const { art } = enemyArt(node);
+    const thruster = new Node('Thruster'); thruster.parent = art;
+    const visual = node.addComponent(ChaserVisual);
+    Object.assign(visual, { art, thruster, turnDegreesPerSecond: 360 });
+    visual.onLoad();
+    return { visual, art, thruster };
+}
+
+test('a chaser snaps to its first heading, then turns toward new ones at its turn rate', () => {
+    const node = enemy(target().context, []);
+    const { visual, art, thruster } = chaserVisual(node);
+    visual.lateUpdate(0.016);
+    assert.equal(thruster.active, false, 'no thrust before it moves');
+    node.setPosition(10, 0); visual.lateUpdate(0.1);
+    near(art.angle, 0);
+    assert.equal(thruster.active, true);
+    node.setPosition(10, 10); visual.lateUpdate(0.1);
+    near(art.angle, 36);
+    visual.lateUpdate(0.1);
+    near(art.angle, 36);
+    assert.equal(thruster.active, false, 'a still chaser keeps its facing and cuts its thrust');
+});
+
+function shooterVisual(context) {
+    const node = enemy(context, [SingleShotAttack]); node.setPosition(100, 0);
+    const { art, body } = enemyArt(node);
+    const charge = new Node('Charge'); charge.parent = art;
+    const muzzle = new Node('Muzzle'); muzzle.parent = art;
+    const visual = node.addComponent(ShooterVisual);
+    Object.assign(visual, { art, body, charge, muzzle, turnDegreesPerSecond: 90, chargeShowsFrom: 0.5,
+        muzzleSeconds: 0.1, recoilPixels: 4, recoilSeconds: 0.2 });
+    visual.onLoad();
+    return { node, attack: node.getComponent(SingleShotAttack), visual, art, body, charge, muzzle };
+}
+
+test('a shooter snaps its aim to the player, then tracks at its turn rate and holds without a target', () => {
+    const player = target();
+    const shooter = shooterVisual(player.context);
+    shooter.visual.lateUpdate(0.016);
+    near(shooter.art.angle, 180);
+    player.snapshot.position = { x: 100, y: 100 };
+    shooter.visual.lateUpdate(0.1);
+    near(shooter.art.angle, 171);
+    player.health.takeDamage(100);
+    shooter.visual.lateUpdate(1);
+    near(shooter.art.angle, 171);
+});
+
+test('a shooter glows late in its charge, then flashes its muzzle and recoils when it fires', () => {
+    const player = target();
+    const shooter = shooterVisual(player.context);
+    shooter.attack.update(0.5); shooter.visual.lateUpdate(0);
+    assert.equal(shooter.charge.active, false, 'no glow early in the charge');
+    shooter.attack.update(1); shooter.visual.lateUpdate(0);
+    assert.equal(shooter.charge.active, true);
+    near(shooter.charge.scale.x, 0.5);
+    player.snapshot.position = { x: 100, y: -100 };
+    shooter.attack.update(0.5);
+    near(shooter.art.angle, -90, 'the shot snaps the aim to where the bullet goes');
+    assert.equal(shooter.muzzle.active, true);
+    shooter.visual.lateUpdate(0);
+    near(shooter.body.position.x, -4);
+    assert.equal(shooter.charge.active, false);
+    shooter.visual.lateUpdate(0.1);
+    assert.equal(shooter.muzzle.active, false);
+    near(shooter.body.position.x, -2);
+    shooter.visual.lateUpdate(0.1);
+    near(shooter.body.position.x, 0);
+    shooter.visual.onDestroy();
+    shooter.node.emit(SingleShotAttack.FIRED, { x: 1, y: 0 });
+    assert.equal(shooter.muzzle.active, false, 'a destroyed visual no longer listens');
+});
+
+test('enemy visuals fail on load without their child references', () => {
+    const node = enemy(target().context, [SingleShotAttack]);
+    for (const Type of [PopScale, ChaserVisual, ShooterVisual]) {
+        assert.throws(() => node.addComponent(Type).onLoad(), /requires/, Type.name);
+    }
 });

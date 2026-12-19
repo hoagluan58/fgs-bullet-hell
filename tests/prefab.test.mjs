@@ -18,8 +18,10 @@ const scenePlayer = scene => {
 for (const [name, scripts, maxHealth] of [
     ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody', 'player/PlayerAutoShoot', 'player/abilities/PlayerDash',
         'fx/SpriteTint', 'fx/HitFlash', 'player/visuals/PlayerDashVisual', 'player/visuals/PlayerDeathEffect'], 100],
-    ['ChaserEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage'], 30],
-    ['ShooterEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/SingleShotAttack'], 30],
+    ['ChaserEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage',
+        'fx/HitFlash', 'fx/PopScale', 'enemy/visuals/EnemyEffects', 'enemy/visuals/ChaserVisual'], 30],
+    ['ShooterEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/SingleShotAttack',
+        'fx/HitFlash', 'fx/PopScale', 'enemy/visuals/EnemyEffects', 'enemy/visuals/ShooterVisual'], 30],
 ]) {
     test(`${name} prefab has its complete actor components and configured health`, () => {
         const prefab = readJson(`../assets/prefabs/${name}.prefab`);
@@ -128,29 +130,62 @@ test('game scene runs a 60-second match on World, wired to the floor combat and 
     assert.equal(scene[match.player.__id__], player);
 });
 
-test('chaser prefab retains its red circle on a separate visual child', () => {
-    const prefab = readJson('../assets/prefabs/ChaserEnemy.prefab');
+// Enemy art sits on a Visual child that turns and scales; the root, and so the hit radius, stays still.
+const enemyVisuals = name => {
+    const prefab = readJson(`../assets/prefabs/${name}.prefab`);
     const root = prefab[prefab[0].data.__id__];
+    const components = componentsOf(prefab, root);
+    const find = script => components.find(component => component.__type__ === scriptType(script));
     const visual = prefab[root._children[0].__id__];
-    assert.equal(visual._name, 'Visual');
-    const components = visual._components.map(ref => prefab[ref.__id__]);
-    assert.deepEqual(components.find(component => component.__type__ === 'cc.UITransform')._contentSize,
-        { __type__: 'cc.Size', width: 32, height: 32 });
-    assert.deepEqual(components.find(component => component.__type__ === 'cc.Graphics')._fillColor,
-        { __type__: 'cc.Color', r: 220, g: 65, b: 65, a: 255 });
-    assert.ok(components.some(component => component.__type__ === scriptType('enemy/EnemyView')));
-    assert.ok(!root._components.some(ref => prefab[ref.__id__].__type__ === 'cc.Graphics'));
+    const children = Object.fromEntries(visual._children.map(ref => [prefab[ref.__id__]._name, prefab[ref.__id__]]));
+    return { prefab, root, find, visual, children };
+};
+const textureUuid = name => readJson(`../assets/textures/${name}.png.meta`).uuid;
+const QUARTER_TURN_DEGREES = 90;
+
+for (const [name, ship] of [['ChaserEnemy', 'ChaserShip'], ['ShooterEnemy', 'ShooterShip']]) {
+    test(`${name} draws its ship on a turned Body child, flashes and pops it on hits, and plays its arrival and death`, () => {
+        const { prefab, root, find, visual, children } = enemyVisuals(name);
+        assert.equal(visual._name, 'Visual');
+        assert.ok(!componentsOf(prefab, root).some(component => ['cc.Sprite', 'cc.Graphics'].includes(component.__type__)),
+            'art belongs on the Visual child');
+        assert.deepEqual([root._euler.z, root._lscale.x], [0, 1], 'the root stays unrotated and unscaled');
+        const body = children.Body;
+        assert.equal(body._euler.z, QUARTER_TURN_DEGREES, 'the ship, drawn nose-down, is turned to face +x');
+        const bodyComponents = componentsOf(prefab, body);
+        const sprite = bodyComponents.find(component => component.__type__ === 'cc.Sprite');
+        assert.equal(sprite._spriteFrame.__uuid__, `${textureUuid(`enemy/${ship}`)}@f9941`);
+        const tint = bodyComponents.find(component => component.__type__ === scriptType('fx/SpriteTint'));
+        assert.equal(prefab[find('fx/HitFlash').tint.__id__], tint);
+        assert.equal(prefab[find('fx/PopScale').target.__id__], visual);
+        const effects = find('enemy/visuals/EnemyEffects');
+        assert.equal(effects.arrivalEffect.__uuid__, prefabUuid('fx/EnemyArrival'));
+        assert.equal(effects.deathEffect.__uuid__, prefabUuid('fx/EnemyExplosion'));
+        for (const entry of prefab.filter(item => item.__type__ === 'cc.Node')) {
+            assert.equal(prefab[prefab[entry._prefab.__id__].root.__id__], root);
+        }
+    });
+}
+
+test('chaser turns its art to its heading and burns a thruster behind it', () => {
+    const { prefab, find, visual, children } = enemyVisuals('ChaserEnemy');
+    const view = find('enemy/visuals/ChaserVisual');
+    assert.equal(prefab[view.art.__id__], visual);
+    assert.equal(prefab[view.thruster.__id__], children.Thruster);
+    assert.ok(children.Thruster._lpos.x < 0, 'the thruster sits behind the nose');
+    assert.equal(children.Thruster._active, false, 'it burns only while moving');
 });
 
-test('shooter has a distinct view and no movement or contact damage component', () => {
-    const prefab = readJson('../assets/prefabs/ShooterEnemy.prefab');
-    const root = prefab[prefab[0].data.__id__];
-    const components = root._components.map(ref => prefab[ref.__id__]);
-    for (const script of ['enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage']) {
-        assert.ok(!components.some(component => component.__type__ === scriptType(script)));
+test('shooter has no movement or contact damage, and telegraphs its shots', () => {
+    const { prefab, find, visual, children } = enemyVisuals('ShooterEnemy');
+    for (const script of ['enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage']) assert.equal(find(script), undefined);
+    const view = find('enemy/visuals/ShooterVisual');
+    assert.equal(prefab[view.art.__id__], visual);
+    for (const part of ['body', 'charge', 'muzzle']) assert.equal(prefab[view[part].__id__], children[part[0].toUpperCase() + part.slice(1)]);
+    for (const part of ['Charge', 'Muzzle']) {
+        assert.ok(children[part]._lpos.x > 0, `${part} sits at the nose`);
+        assert.equal(children[part]._active, false);
     }
-    const visual = prefab[root._children[0].__id__];
-    assert.ok(visual._components.some(ref => prefab[ref.__id__].__type__ === scriptType('enemy/ShooterView')));
 });
 
 for (const [name, spark] of [['PlayerBullet', 'PlayerBulletSpark'], ['EnemyBullet', 'EnemyBulletSpark']]) {
@@ -177,7 +212,7 @@ for (const [name, spark] of [['PlayerBullet', 'PlayerBulletSpark'], ['EnemyBulle
 }
 
 test('effect prefabs fade out and remove themselves', () => {
-    for (const name of ['PlayerBulletSpark', 'EnemyBulletSpark', 'DashBurst', 'DashGhost', 'PlayerExplosion']) {
+    for (const name of ['PlayerBulletSpark', 'EnemyBulletSpark', 'DashBurst', 'DashGhost', 'PlayerExplosion', 'EnemyArrival', 'EnemyExplosion']) {
         const prefab = readJson(`../assets/prefabs/fx/${name}.prefab`);
         const root = prefab[prefab[0].data.__id__];
         assert.equal(root._name, name);

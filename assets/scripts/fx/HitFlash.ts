@@ -5,22 +5,27 @@ import { SpriteTint } from './SpriteTint';
 
 const { ccclass, property, requireComponent } = _decorator;
 
-/** Tints an actor's sprite briefly each time damage lowers its health. Hits absorbed by invulnerability show nothing. */
+/**
+ * Tints an actor's sprite briefly each time damage lowers its health. Hits absorbed by invulnerability show nothing.
+ * Sits beside HealthController; the sprite may be on a child, as on enemies whose art turns while the root stays still.
+ */
 @ccclass('HitFlash')
-@requireComponent([SpriteTint, HealthController])
+@requireComponent(HealthController)
 export class HitFlash extends Component {
+    @property({ type: SpriteTint, tooltip: 'Sprite tint to flash, such as one on the art child. Leave empty to use the SpriteTint on this node.' })
+    tint: SpriteTint | null = null;
+
     @property({ tooltip: 'Tint shown after each damaging hit. Its alpha is ignored.' })
     color = new Color(255, 80, 80, 255);
 
     @property({ min: 0.01, tooltip: 'Seconds the tint lasts; another hit restarts it.' })
     durationSeconds = 0.12;
 
-    private tint: SpriteTint | null = null;
     private timer: FlashTimer | null = null;
 
     onLoad(): void {
-        this.tint = this.getComponent(SpriteTint);
-        if (!this.tint) throw new Error('HitFlash requires SpriteTint.');
+        this.tint ??= this.getComponent(SpriteTint);
+        if (!this.tint) throw new Error(`HitFlash on "${this.node.name}" requires a SpriteTint, set as its tint or on its own node.`);
         this.timer = new FlashTimer(this.durationSeconds);
         this.node.on(HealthController.DAMAGED, this.onDamaged, this);
     }

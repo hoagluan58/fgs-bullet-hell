@@ -9,6 +9,9 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('SingleShotAttack')
 @requireComponent(EnemyController)
 export class SingleShotAttack extends Component {
+    /** Emitted on this node with the shot's unit direction, right after a projectile is fired. */
+    static readonly FIRED = 'single-shot-fired';
+
     @property({ min: 0.01, tooltip: 'Seconds between single shots, including the initial delay.' })
     intervalSeconds = 2;
 
@@ -25,12 +28,17 @@ export class SingleShotAttack extends Component {
         this.timer = new ShotTimer(this.intervalSeconds);
     }
 
+    /** How far the next shot has charged, from 0 to 1; 0 before load and while there is no target. */
+    get chargeProgress(): number { return this.timer?.progress ?? 0; }
+
     update(deltaSeconds: number): void {
         const context = this.actor?.combatContext;
         if (!context || this.actor?.isDead || !this.timer || !this.projectilePrefab) return;
         const target = context.getTarget();
         if (!this.timer.update(deltaSeconds, target !== null) || !target) return;
         const direction = directionTo(this.node.position, target.position);
-        if (direction) context.fireProjectile(this.projectilePrefab, this.node.position, direction);
+        if (!direction) return;
+        context.fireProjectile(this.projectilePrefab, this.node.position, direction);
+        this.node.emit(SingleShotAttack.FIRED, direction);
     }
 }

@@ -103,3 +103,77 @@ test('flash and trail timers reject times that are not positive and finite', () 
         assert.throws(() => new TrailTimer(seconds), /positive and finite/);
     }
 });
+
+const { angleDegrees, turnTowardsDegrees } = await import('../assets/scripts/fx/Facing.ts');
+const { PopScaleModel } = await import('../assets/scripts/fx/PopScaleModel.ts');
+
+test('a direction faces 0 degrees along +x and turns counterclockwise', () => {
+    near(angleDegrees({ x: 1, y: 0 }), 0);
+    near(angleDegrees({ x: 0, y: 1 }), 90);
+    near(angleDegrees({ x: -1, y: 0 }), 180);
+    near(angleDegrees({ x: 0, y: -1 }), -90);
+    near(angleDegrees({ x: 1, y: 1 }), 45);
+});
+
+test('turning moves at most the step toward the target and never overshoots', () => {
+    near(turnTowardsDegrees(0, 90, 30), 30);
+    near(turnTowardsDegrees(0, -90, 30), -30);
+    near(turnTowardsDegrees(80, 90, 30), 90);
+    near(turnTowardsDegrees(10, 10, 0), 10);
+    near(turnTowardsDegrees(0, 90, 0), 0);
+});
+
+test('turning takes the shorter way across the half turn', () => {
+    near(turnTowardsDegrees(170, -170, 5), 175);
+    near(turnTowardsDegrees(-170, 170, 30), -190);
+    near(turnTowardsDegrees(720, 10, 30), 730, 'a wound-up angle still turns by the shortest arc');
+});
+
+test('turning ignores a negative or non-finite step', () => {
+    for (const step of [-5, Number.NaN, Number.POSITIVE_INFINITY]) near(turnTowardsDegrees(0, 90, step), 0);
+});
+
+const createPop = () => new PopScaleModel(0.2, 0.1, 1.3);
+
+test('an actor pops in from nothing, overshoots, and settles at exactly full size', () => {
+    const pop = createPop();
+    near(pop.scale, 0);
+    assert.equal(pop.settled, false);
+    let largest = 0;
+    for (let i = 0; i < 20; i++) { pop.advance(0.01); largest = Math.max(largest, pop.scale); }
+    assert.ok(largest > 1, 'the pop overshoots before settling');
+    assert.equal(pop.scale, 1);
+    assert.equal(pop.settled, true);
+});
+
+test('a hit swells to the punch scale and eases back to full size', () => {
+    const pop = createPop();
+    pop.advance(1);
+    pop.hit();
+    near(pop.scale, 1.3);
+    assert.equal(pop.settled, false);
+    pop.advance(0.05);
+    assert.ok(pop.scale > 1 && pop.scale < 1.3);
+    pop.advance(0.05);
+    assert.equal(pop.scale, 1);
+    assert.equal(pop.settled, true);
+});
+
+test('a hit during the pop multiplies the two, and a long frame settles both', () => {
+    const pop = createPop();
+    pop.advance(0.1);
+    const popOnly = pop.scale;
+    pop.hit();
+    near(pop.scale, popOnly * 1.3);
+    pop.advance(5);
+    assert.equal(pop.scale, 1);
+});
+
+test('pop scale ignores invalid frame times and rejects invalid settings', () => {
+    const pop = createPop();
+    for (const dt of [-1, Number.NaN, Number.POSITIVE_INFINITY]) pop.advance(dt);
+    near(pop.scale, 0);
+    for (const [popSeconds, punchSeconds, punchScale] of [[0, 0.1, 1.3], [0.2, -1, 1.3], [0.2, 0.1, 0], [Number.NaN, 0.1, 1.3], [0.2, 0.1, Number.POSITIVE_INFINITY]]) {
+        assert.throws(() => new PopScaleModel(popSeconds, punchSeconds, punchScale), /positive and finite/);
+    }
+});
