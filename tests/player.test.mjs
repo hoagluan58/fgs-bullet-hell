@@ -91,7 +91,7 @@ test('game scene wires a visible player and movement controller to the floor', (
     const components = root._components.map(ref => prefab[ref.__id__]);
     const sprite = components.find(entry => entry.__type__ === 'cc.Sprite');
     assert.equal(sprite._spriteFrame.__uuid__,
-        readJson('../assets/textures/player/Player.png.meta').subMetas.f9941.uuid);
+        readJson('../assets/textures/gameplay/player/Player.png.meta').subMetas.f9941.uuid);
     const size = components.find(entry => entry.__type__ === 'cc.UITransform')._contentSize;
     assert.deepEqual(size, { __type__: 'cc.Size', width: 48, height: 48 });
     const compressUuid = (uuid) => {

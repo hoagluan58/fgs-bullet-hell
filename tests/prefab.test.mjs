@@ -147,7 +147,7 @@ for (const [name, ship] of [['ChaserEnemy', 'ChaserShip'], ['ShooterEnemy', 'Sho
         assert.equal(body._euler.z, QUARTER_TURN_DEGREES, 'the ship, drawn nose-down, is turned to face +x');
         const bodyComponents = componentsOf(prefab, body);
         const sprite = bodyComponents.find(component => component.__type__ === 'cc.Sprite');
-        assert.equal(sprite._spriteFrame.__uuid__, `${textureUuid(`enemy/${ship}`)}@f9941`);
+        assert.equal(sprite._spriteFrame.__uuid__, `${textureUuid(`gameplay/enemy/${ship}`)}@f9941`);
         const tint = bodyComponents.find(component => component.__type__ === scriptType('fx/SpriteTint'));
         assert.equal(prefab[find('fx/HitFlash').tint.__id__], tint);
         assert.equal(prefab[find('fx/PopScale').target.__id__], visual);

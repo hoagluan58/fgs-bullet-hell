@@ -58,8 +58,8 @@ test('walls enclose the floor without gaps and fit inside the design view', () =
 test('arena uses the existing floor and wall sprite frames with preserved texture detail', () => {
     assert.ok(arena);
     const [floor, ...walls] = children(arena);
-    const floorMeta = readJson('../assets/textures/arena/Floor.png.meta');
-    const wallMeta = readJson('../assets/textures/arena/Wall.png.meta');
+    const floorMeta = readJson('../assets/textures/gameplay/arena/Floor.png.meta');
+    const wallMeta = readJson('../assets/textures/gameplay/arena/Wall.png.meta');
     const floorSprite = component(floor, 'cc.Sprite');
     assert.equal(floorSprite._spriteFrame.__uuid__, floorMeta.subMetas.f9941.uuid);
     assert.equal(floorSprite._type, 2, 'floor must tile');
