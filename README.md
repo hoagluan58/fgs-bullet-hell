@@ -6,7 +6,11 @@ The game uses a 960×540 landscape design resolution. Fitting both axes preserve
 
 `World/Arena` contains a centered 896×480 playable floor using `textures/arena/Floor.png`, enclosed by four 16-pixel walls using `textures/arena/Wall.png`. The floor tiles at its native resolution; sliced walls preserve the texture's borders. Each wall has a matching `BoxCollider2D` for boundary overlap detection. The playable bounds in arena-local coordinates are x = −448…448 and y = −240…240; movement should account for the actor's radius inside those limits.
 
-Run the arena layout checks with `node --test tests/arena.test.mjs`. Preview `boot` to inspect the arena in the game scene.
+The player spawns at the center of the floor using `textures/player/Player.png`. Hold **W/A/S/D** to move up/left/down/right at 240 pixels per second. Diagonals keep the same speed, opposite keys cancel, and movement stops at the walls with the full 48×48 sprite inside the floor. Losing keyboard focus or disabling the player clears held input.
+
+Player code lives in `assets/scripts/player`: `PlayerModel` owns position, movement and bounds without Cocos dependencies; `PlayerView` displays position; `PlayerController` connects the existing `InputService`, model and view. The player is a child of the floor so bounds come from its parent's `UITransform`, inset by the player's dimensions. Keep these transforms unscaled and unrotated. Change `speedPixelsPerSecond` on the controller in the Inspector to tune movement. Future input devices can supply model axes without changing movement rules, and visual changes belong in the view.
+
+Run the movement and scene checks with Node.js 24 or newer: `node --test tests/*.test.mjs`. Preview `boot` and hold WASD, including diagonals and opposite keys, to check movement. Move against each wall and switch focus while holding a key to check stopping and input cleanup.
 
 ## Web builds
 
