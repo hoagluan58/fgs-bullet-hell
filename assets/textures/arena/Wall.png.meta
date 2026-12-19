@@ -58,10 +58,10 @@
         "height": 16,
         "rawWidth": 96,
         "rawHeight": 16,
-        "borderTop": 0,
-        "borderBottom": 0,
-        "borderLeft": 0,
-        "borderRight": 0,
+        "borderTop": 4,
+        "borderBottom": 4,
+        "borderLeft": 4,
+        "borderRight": 4,
         "vertices": {
           "rawPosition": [
             -48,
