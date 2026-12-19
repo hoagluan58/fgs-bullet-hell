@@ -36,7 +36,8 @@ export class ProjectileController extends Component {
     }
 
     lateUpdate(deltaSeconds: number): void {
-        if (!this.model || !this.context) return;
+        // A halted projectile stays where it is and hits nothing.
+        if (!this.model || !this.context || this.context.halted) return;
         // Damage the exact candidate the model hit; querying again could return a different list.
         const targets = this.context.getTargets();
         const result = this.model.step(deltaSeconds, targets);

@@ -38,7 +38,7 @@ export class PlayerAutoShoot extends Component {
 
     // Runs after movement updates so aiming uses this frame's positions.
     lateUpdate(deltaSeconds: number): void {
-        if (!this.model || !this.context || !this.health || this.health.isDead) return;
+        if (!this.model || !this.context || this.context.halted || !this.health || this.health.isDead) return;
         // The player is a direct child of the floor, so its local position is floor-local.
         const origin = { x: this.node.position.x, y: this.node.position.y };
         for (const direction of this.model.update(deltaSeconds, origin, this.context.getTargets())) {

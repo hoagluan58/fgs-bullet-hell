@@ -76,7 +76,10 @@ test('spawn is clamped and caller changes cannot alter player bounds', () => {
 test('game scene wires a visible player and movement controller to the floor', () => {
     const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
     const scene = readJson('../assets/scenes/game.scene');
-    const player = scene.find(entry => entry.__type__ === 'cc.Node' && entry._name === 'Player');
+    // The editor saves an unmodified prefab instance without a name, so find the node linked to Player.prefab.
+    const playerPrefabUuid = readJson('../assets/prefabs/Player.prefab.meta').uuid;
+    const player = scene.find(entry => entry.__type__ === 'cc.Node'
+        && scene[entry._prefab?.__id__]?.asset?.__uuid__ === playerPrefabUuid);
     assert.ok(player);
     const floor = scene[player._parent.__id__];
     assert.equal(floor._name, 'Floor');

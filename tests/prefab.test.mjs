@@ -7,6 +7,12 @@ const scriptType = path => {
     const hex = readJson(`../assets/scripts/${path}.ts.meta`).uuid.replaceAll('-', '');
     return hex.slice(0, 5) + Buffer.from(hex.slice(5) + '0', 'hex').toString('base64').slice(0, 18);
 };
+// The editor saves an unmodified prefab instance without a name, so find the node linked to Player.prefab.
+const scenePlayer = scene => {
+    const playerPrefabUuid = readJson('../assets/prefabs/Player.prefab.meta').uuid;
+    return scene.find(entry => entry.__type__ === 'cc.Node'
+        && scene[entry._prefab?.__id__]?.asset?.__uuid__ === playerPrefabUuid);
+};
 
 for (const [name, scripts, maxHealth] of [
     ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody', 'player/PlayerAutoShoot', 'player/abilities/PlayerDash'], 100],
@@ -55,7 +61,8 @@ test('player prefab configures its dash ability and dash opacity', () => {
 
 test('game scene links its player instance and enemy spawner to the actor prefabs', () => {
     const scene = readJson('../assets/scenes/game.scene');
-    const player = scene.find(entry => entry.__type__ === 'cc.Node' && entry._name === 'Player');
+    const player = scenePlayer(scene);
+    assert.ok(player);
     const info = scene[player._prefab.__id__];
     assert.equal(info.asset.__uuid__, readJson('../assets/prefabs/Player.prefab.meta').uuid);
     assert.equal(scene[info.root.__id__], player);
@@ -73,6 +80,22 @@ test('game scene links its player instance and enemy spawner to the actor prefab
     assert.equal(scene[combat.player.__id__], player);
     assert.equal(combat.bulletPrefab.__uuid__, readJson('../assets/prefabs/Bullet.prefab.meta').uuid);
     assert.equal(scene[combat.node.__id__], scene[spawner.node.__id__]);
+});
+
+test('game scene runs a 60-second match on World, wired to the floor combat and the player', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const matches = scene.filter(entry => entry.__type__ === scriptType('match/MatchController'));
+    assert.equal(matches.length, 1);
+    const [match] = matches;
+    const world = scene[match.node.__id__];
+    assert.equal(world._name, 'World');
+    assert.ok(world._components.some(ref => scene[ref.__id__] === match));
+    assert.equal(match._enabled, true);
+    assert.equal(match.survivalSeconds, 60);
+    assert.equal(scene[match.combat.__id__].__type__, scriptType('combat/CombatController'));
+    const player = scenePlayer(scene);
+    assert.ok(player);
+    assert.equal(scene[match.player.__id__], player);
 });
 
 test('chaser prefab retains its red circle on a separate visual child', () => {

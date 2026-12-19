@@ -45,7 +45,15 @@ class Node {
     emit(event) { for (const c of [...(this.events.get(event) ?? [])]) c.callback.call(c.target); }
 }
 class Component {
-    enabled = true;
+    isEnabled = true;
+    get enabled() { return this.isEnabled; }
+    // Like Cocos, toggling a component on an active node runs onEnable or onDisable.
+    set enabled(value) {
+        if (value === this.isEnabled) return;
+        this.isEnabled = value;
+        if (!this.node?.activeInHierarchy) return;
+        if (value) this.onEnable?.(); else this.onDisable?.();
+    }
     get enabledInHierarchy() { return this.enabled && this.node.activeInHierarchy; }
     getComponent(Type) { return this.node.getComponent(Type); }
 }
@@ -69,11 +77,22 @@ const input = {
 };
 const Input = { EventType: { KEY_DOWN: 'keydown', KEY_UP: 'keyup' } };
 const KeyCode = { KEY_A: 65, KEY_D: 68, KEY_E: 69, KEY_S: 83, KEY_W: 87, SPACE: 32 };
+// Records scene loads; a test finishes a load by calling its onLaunched callback.
+const director = {
+    scene: { name: 'game' }, loads: [],
+    getScene() { return this.scene; },
+    loadScene(name, onLaunched) { this.loads.push({ name, onLaunched }); return true; },
+};
+const loggedErrors = [];
 const cc = {
     Component, Node, UITransform, Prefab: class {}, Vec3: class {}, Color, Sprite, input, Input, KeyCode, Enum: values => values,
+    director, error: (...args) => loggedErrors.push(args),
     isValid: node => node.valid,
     instantiate: prefab => prefab.create(),
-    _decorator: { ccclass: () => Type => Type, property: () => () => {}, requireComponent: () => Type => Type },
+    _decorator: {
+        ccclass: () => Type => Type, property: () => () => {}, requireComponent: () => Type => Type,
+        executionOrder: () => Type => Type,
+    },
 };
 const cache = new Map();
 function load(relative) {
@@ -103,13 +122,14 @@ const { PlayerAutoShoot } = load('player/PlayerAutoShoot.ts');
 const { PlayerController } = load('player/PlayerController.ts');
 const { PlayerView } = load('player/PlayerView.ts');
 const { PlayerDash } = load('player/abilities/PlayerDash.ts');
+const { MatchController } = load('match/MatchController.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
 function target() {
     const node = new Node('Player');
     const health = node.addComponent(HealthController); health.initialize(100);
     const snapshot = { position: { x: 0, y: 0 }, radius: 24, health };
     const shots = [];
-    const context = { bounds, getTarget: () => health.isDead || !node.valid ? null : snapshot,
+    const context = { bounds, halted: false, getTarget: () => health.isDead || !node.valid ? null : snapshot,
         fireProjectile: (position, direction) => shots.push({ position: { ...position }, direction: { ...direction } }) };
     return { node, health, snapshot, shots, context };
 }
@@ -177,7 +197,7 @@ test('projectile controller applies a swept hit once and removes the projectile 
     const node = new Node('Bullet'); node.parent = container;
     node.addComponent(CombatBody).radiusPixels = 4;
     const flight = node.addComponent(ProjectileController);
-    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, getTargets: () => [player.snapshot] });
+    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] });
     flight.lateUpdate(1);
     assert.equal(player.health.currentHealth, 90);
     assert.equal(container.children.length, 0);
@@ -616,4 +636,230 @@ test('the dash key is configurable', t => {
     scene.controller.update(0.15);
     assert.equal(scene.player.position.x, 168);
     releaseKey(KeyCode.KEY_D);
+});
+
+// Adds behaviors to a spawned enemy and loads them as Cocos activation would.
+const behave = (node, ...behaviors) => {
+    for (const Type of behaviors) node.addComponent(Type).onLoad();
+    return node;
+};
+
+test('halted combat reports no target, creates no projectiles, and tolerates a second halt', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    assert.equal(scene.combat.halted, false);
+    scene.combat.halt(); scene.combat.halt();
+    assert.equal(scene.combat.halted, true);
+    assert.equal(scene.combat.getTarget(), null);
+    scene.combat.fireProjectile({ x: -100, y: 0 }, { x: 1, y: 0 });
+    assert.equal(scene.bullets().length, 0);
+});
+
+test('a halted chaser neither moves nor deals contact damage', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const [chaser] = scene.spawn({ x: 30, y: 0 });
+    behave(chaser, ChaseMovement, ContactDamage);
+    scene.combat.halt();
+    chaser.getComponent(ChaseMovement).update(1);
+    chaser.getComponent(ContactDamage).lateUpdate(1);
+    assert.deepEqual(chaser.position, { x: 30, y: 0, z: 0 });
+    assert.equal(scene.health.currentHealth, 100);
+});
+
+test('a halted shooter fires nothing', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const [shooter] = scene.spawn({ x: 100, y: 0 });
+    const attack = behave(shooter, SingleShotAttack).getComponent(SingleShotAttack);
+    attack.update(1.9);
+    scene.combat.halt();
+    attack.update(10);
+    assert.equal(scene.bullets().length, 0);
+});
+
+test('a halted spawner adds no enemies', () => {
+    const scene = arena(2);
+    scene.combat.start();
+    scene.combat.halt();
+    scene.spawner.update(100);
+    assert.equal(scene.enemies().length, 0);
+});
+
+test('halted enemy bullets stay in place and do not hit the player', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    scene.combat.fireProjectile({ x: -100, y: 0 }, { x: 1, y: 0 });
+    flyAll(scene, 0.1);
+    scene.combat.halt();
+    flyAll(scene, 1);
+    assert.deepEqual(scene.bullets()[0].position, { x: -76, y: 0, z: 0 });
+    assert.equal(scene.health.currentHealth, 100);
+});
+
+test('halted player bullets stay in place and do not hit enemies', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const [enemy] = scene.spawn({ x: 100, y: 0 });
+    scene.autoShoot.lateUpdate(0.5);
+    scene.combat.halt();
+    flyAll(scene, 1);
+    assert.deepEqual(scene.bullets()[0].position, { x: 0, y: 0, z: 0 });
+    assert.equal(hp(enemy), 30);
+});
+
+test('a halted player stops firing', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    scene.spawn({ x: 100, y: 0 });
+    scene.combat.halt();
+    scene.autoShoot.lateUpdate(10);
+    assert.equal(scene.bullets().length, 0);
+});
+
+// A controlled player, combat and a match on World, loaded and started in Cocos order.
+const matchScene = (t, survivalSeconds = 60) => {
+    const scene = dashScene(t);
+    const match = new Node('World').addComponent(MatchController);
+    match.survivalSeconds = survivalSeconds; match.combat = scene.combat; match.player = scene.player;
+    match.onLoad();
+    scene.combat.start();
+    t.after(() => match.onDestroy());
+    return { ...scene, match };
+};
+
+test('the match keeps running until its time is up', t => {
+    const scene = matchScene(t);
+    scene.match.update(59.9);
+    assert.equal(scene.match.result, null);
+    assert.equal(scene.combat.halted, false);
+    assert.equal(scene.controller.enabled, true);
+});
+
+test('surviving ends the match, halts combat and freezes a living player in view', t => {
+    const scene = matchScene(t);
+    scene.match.update(60);
+    assert.deepEqual(scene.match.result, { outcome: 'survived' });
+    assert.equal(scene.combat.halted, true);
+    assert.equal(scene.controller.enabled, false);
+    assert.equal(scene.player.active, true);
+    holdKey(KeyCode.KEY_D);
+    scene.controller.update(1);
+    releaseKey(KeyCode.KEY_D);
+    assert.equal(scene.player.position.x, 0);
+});
+
+test('surviving mid-dash cancels the dash and its invulnerability', t => {
+    const scene = matchScene(t);
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    releaseKey(KeyCode.KEY_D);
+    assert.equal(scene.health.isInvulnerable, true);
+    scene.match.update(60);
+    assert.equal(scene.health.isInvulnerable, false);
+    assert.equal(scene.player.getComponent(CombatBody).isIntangible, false);
+});
+
+test('player death ends the match as defeated, halts combat and hides the player', t => {
+    const scene = matchScene(t);
+    scene.health.takeDamage(100);
+    assert.deepEqual(scene.match.result, { outcome: 'defeated' });
+    assert.equal(scene.combat.halted, true);
+    assert.equal(scene.player.active, false);
+});
+
+test('contact after surviving deals no damage', t => {
+    const scene = matchScene(t);
+    const [chaser] = scene.spawn({ x: 30, y: 0 });
+    const contact = behave(chaser, ContactDamage).getComponent(ContactDamage);
+    scene.match.update(60);
+    contact.lateUpdate(1);
+    assert.equal(scene.health.currentHealth, 100);
+});
+
+test('dying after surviving keeps the survived result', t => {
+    const scene = matchScene(t);
+    scene.match.update(60);
+    scene.health.takeDamage(100);
+    assert.deepEqual(scene.match.result, { outcome: 'survived' });
+});
+
+test('time running out after a defeat keeps the defeated result', t => {
+    const scene = matchScene(t);
+    scene.health.takeDamage(100);
+    scene.match.update(60);
+    assert.deepEqual(scene.match.result, { outcome: 'defeated' });
+});
+
+test('ended is sent once with the result to every current listener', t => {
+    const scene = matchScene(t);
+    const received = [];
+    const removed = [];
+    scene.match.onEnded(result => received.push(result));
+    const unsubscribe = scene.match.onEnded(result => removed.push(result));
+    unsubscribe();
+    scene.match.update(60);
+    scene.health.takeDamage(100);
+    scene.match.update(60);
+    assert.deepEqual(received, [{ outcome: 'survived' }]);
+    assert.deepEqual(removed, []);
+});
+
+test('listeners see combat already halted when ended is sent', t => {
+    const scene = matchScene(t);
+    let haltedWhenEnded = null;
+    scene.match.onEnded(() => { haltedWhenEnded = scene.combat.halted; });
+    scene.match.update(60);
+    assert.equal(haltedWhenEnded, true);
+});
+
+test('a destroyed match no longer listens for player death', t => {
+    const scene = matchScene(t);
+    scene.match.onDestroy();
+    scene.health.takeDamage(100);
+    assert.equal(scene.match.result, null);
+    assert.equal(scene.combat.halted, false);
+});
+
+test('a match without its references or with an invalid survival time fails on load', () => {
+    const scene = arena(1);
+    const create = (combat, player, survivalSeconds = 60) => {
+        const match = new Node('World').addComponent(MatchController);
+        Object.assign(match, { combat, player, survivalSeconds });
+        return () => match.onLoad();
+    };
+    assert.throws(create(scene.combat, scene.player), /player with PlayerController/);
+    scene.player.addComponent(PlayerController);
+    assert.throws(create(null, scene.player), /missing its combat reference/);
+    assert.throws(create(scene.combat, null), /player with PlayerController/);
+    assert.throws(create(scene.combat, scene.player, 0), /received 0/);
+});
+
+test('restart reloads the current scene and ignores repeats while loading', t => {
+    const scene = matchScene(t);
+    director.loads.length = 0;
+    scene.match.restart();
+    scene.match.restart();
+    assert.deepEqual(director.loads.map(load => load.name), ['game']);
+});
+
+test('a failed restart is logged and a later restart can try again', async t => {
+    const scene = matchScene(t);
+    director.loads.length = 0; loggedErrors.length = 0;
+    scene.match.restart();
+    director.loads[0].onLaunched(new Error('missing scene'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(loggedErrors.length, 1);
+    assert.match(loggedErrors[0][0], /game/);
+    scene.match.restart();
+    assert.equal(director.loads.length, 2);
+});
+
+test('restart without a running scene throws', t => {
+    const scene = matchScene(t);
+    const running = director.scene;
+    director.scene = null;
+    t.after(() => { director.scene = running; });
+    assert.throws(() => scene.match.restart(), /scene/);
 });

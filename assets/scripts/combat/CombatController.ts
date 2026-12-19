@@ -26,6 +26,7 @@ export class CombatController extends Component implements CombatContext {
     private arenaBounds: Bounds | null = null;
     private enemyProjectiles: ProjectileContext | null = null;
     private disposed = false;
+    private isHalted = false;
     private readonly targetWorld = new Vec3();
     private readonly targetLocal = new Vec3();
 
@@ -52,16 +53,18 @@ export class CombatController extends Component implements CombatContext {
         this.projectiles.layer = this.node.layer;
         this.projectiles.parent = this.node;
         const bounds = this.arenaBounds;
-        this.enemyProjectiles = { bounds, getTargets: () => {
+        const isHalted = (): boolean => this.isHalted;
+        this.enemyProjectiles = { bounds, get halted() { return isHalted(); }, getTargets: () => {
             const target = this.getTarget();
             // An intangible player is left out so bullets fly through instead of being absorbed.
             // getTarget() still reports the player, so enemies keep chasing and aiming.
             return target && !this.playerBody?.isIntangible ? [target] : [];
         } };
         const playerProjectiles: ProjectileContext = {
-            bounds, getTargets: () => this.disposed ? [] : spawner.getLivingTargets(),
+            bounds, get halted() { return isHalted(); }, getTargets: () => this.disposed ? [] : spawner.getLivingTargets(),
         };
         const playerContext: PlayerCombatContext = {
+            get halted() { return isHalted(); },
             getTargets: playerProjectiles.getTargets,
             fireProjectile: (position, direction) => this.spawnProjectile(position, direction, playerProjectiles),
         };
@@ -74,8 +77,18 @@ export class CombatController extends Component implements CombatContext {
         return this.arenaBounds;
     }
 
+    get halted(): boolean { return this.isHalted; }
+
+    /**
+     * Stops all combat for good, leaving every node where it is: no spawning, enemy behavior, projectile flight,
+     * hits or player shots. Player movement is not combat; whoever halts combat stops it separately. Safe to repeat.
+     */
+    halt(): void {
+        this.isHalted = true;
+    }
+
     getTarget(): CombatTarget | null {
-        if (this.disposed || !this.player || !isValid(this.player, true) || !this.player.activeInHierarchy
+        if (this.disposed || this.isHalted || !this.player || !isValid(this.player, true) || !this.player.activeInHierarchy
             || !this.playerHealth || this.playerHealth.isDead || !this.playerBody || !this.floor) return null;
         const position = this.floor.convertToNodeSpaceAR(this.player.getWorldPosition(this.targetWorld), this.targetLocal);
         return { position: { x: position.x, y: position.y }, radius: this.playerBody.radiusPixels, health: this.playerHealth };
@@ -87,7 +100,7 @@ export class CombatController extends Component implements CombatContext {
     }
 
     private spawnProjectile(position: Point, direction: Point, targets: ProjectileContext): void {
-        if (this.disposed || !this.projectiles || !this.bulletPrefab) return;
+        if (this.disposed || this.isHalted || !this.projectiles || !this.bulletPrefab) return;
         const bullet = instantiate(this.bulletPrefab);
         bullet.active = false;
         const controller = bullet.getComponent(ProjectileController);

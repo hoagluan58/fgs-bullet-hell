@@ -20,7 +20,8 @@ export class EnemyController extends Component {
         this.context = context;
     }
 
-    get combatContext(): CombatContext | null { return this.context; }
+    /** Null before initialization and once combat is halted. Behaviors must do nothing while it is null. */
+    get combatContext(): CombatContext | null { return this.context?.halted ? null : this.context; }
     get isDead(): boolean { return this.health?.isDead ?? true; }
 
     onLoad(): void {

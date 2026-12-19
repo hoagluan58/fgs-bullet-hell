@@ -63,7 +63,7 @@ export class EnemySpawnController extends Component {
     }
 
     update(deltaSeconds: number): void {
-        if (!this.model || !this.enemies || !this.context) return;
+        if (!this.model || !this.enemies || !this.context || this.context.halted) return;
         for (const position of this.model.update(deltaSeconds, this.enemies.children.length)) {
             const enemy = instantiate(this.enemyPrefabs[position.prefabIndex]);
             enemy.active = false;
