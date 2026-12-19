@@ -2,7 +2,7 @@
   "version": 1,
   "survivalSeconds": 60,
   "enemySpawner": {
-    "intervalSeconds": 1,
-    "maxEnemies": 20
+    "intervalSeconds": 1.33,
+    "maxEnemies": 15
   }
 }

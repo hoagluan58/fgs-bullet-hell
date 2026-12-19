@@ -43,7 +43,7 @@ test('the shipped files read into the values the game was tuned with', () => {
     const projectile = { speedPixelsPerSecond: 240, damage: 10, lifetimeSeconds: 5 };
     assert.deepEqual(read(shipped()), {
         match: { survivalSeconds: 60 },
-        enemySpawner: { intervalSeconds: 1, maxEnemies: 20 },
+        enemySpawner: { intervalSeconds: 1.33, maxEnemies: 15 },
         player: {
             speedPixelsPerSecond: 240,
             maxHealth: 100,

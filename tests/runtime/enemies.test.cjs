@@ -178,7 +178,8 @@ const { ShooterVisual } = load('enemy/visuals/ShooterVisual.ts');
 const { MatchController } = load('match/MatchController.ts');
 const { GameplayConfigSource } = load('config/GameplayConfigSource.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
-// Gameplay config values these tests were written against; they match the shipped files in assets/config.
+// Gameplay config values these tests were written against. They match the shipped files in assets/config, except
+// spawning, whose interval and limit each test sets for itself.
 const PROJECTILE = Object.freeze({ speedPixelsPerSecond: 240, damage: 10, lifetimeSeconds: 5 });
 const PLAYER_CONFIG = Object.freeze({
     speedPixelsPerSecond: 240, maxHealth: 100,
