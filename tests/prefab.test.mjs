@@ -381,3 +381,21 @@ test('the gameplay config has an entry for each enemy prefab the scene spawns, w
     }
     assert.equal(spawner.enemyPrefabs.length, 2);
 });
+
+// Label.CacheMode: BITMAP renders the whole text once and can join the dynamic atlas; CHAR shares a glyph atlas,
+// so text that changes during play only draws glyphs it has not drawn before.
+const LABEL_CACHE = { NONE: 0, BITMAP: 1, CHAR: 2 };
+const labelCacheModes = path => Object.fromEntries(readJson(path)
+    .filter(entry => entry.__type__ === 'cc.Label').map(label => [label._string, label._cacheMode]));
+
+test('HUD text that changes during play caches glyphs, and fixed HUD text caches as one image', () => {
+    assert.deepEqual(labelCacheModes('../assets/scenes/game.scene'),
+        { '100 / 100': LABEL_CACHE.CHAR, DASH: LABEL_CACHE.BITMAP, '1:00': LABEL_CACHE.CHAR });
+});
+
+for (const popup of ['GameOverPopup', 'SurvivedPopup']) {
+    test(`${popup} text never changes, so every label caches as one image`, () => {
+        const modes = Object.values(labelCacheModes(`../assets/resources/ui/${popup}.prefab`));
+        assert.deepEqual(modes, [LABEL_CACHE.BITMAP, LABEL_CACHE.BITMAP, LABEL_CACHE.BITMAP]);
+    });
+}
