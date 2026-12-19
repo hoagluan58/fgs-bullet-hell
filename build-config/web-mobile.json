@@ -1,0 +1,10 @@
+{
+  "platform": "web-mobile",
+  "startScene": "bf7b10c6-f643-4f39-88c7-f69e60b65988",
+  "packages": {
+    "web-mobile": {
+      "orientation": "landscape",
+      "embedWebDebugger": false
+    }
+  }
+}

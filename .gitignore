@@ -24,3 +24,8 @@ node_modules/
 .idea/
 
 /docs/
+
+# Local skills and reference documents
+SKILL.md
+skills/
+*.pdf
