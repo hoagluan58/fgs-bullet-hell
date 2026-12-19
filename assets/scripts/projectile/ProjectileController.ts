@@ -6,9 +6,19 @@ import { ProjectileModel } from './ProjectileModel';
 
 const { ccclass, property, requireComponent } = _decorator;
 
+/** Sent with ProjectileController.FINISHED. Position is floor-local, where the projectile stopped. */
+export interface ProjectileFinish {
+    readonly position: Point;
+    /** True when it stopped on an opponent, false at a wall or the end of its lifetime. */
+    readonly hit: boolean;
+}
+
 @ccclass('ProjectileController')
 @requireComponent(CombatBody)
 export class ProjectileController extends Component {
+    /** Emitted once on this node with a ProjectileFinish, while it is still in its container, before removal. */
+    static readonly FINISHED = 'projectile-finished';
+
     @property({ min: 0.1 })
     speedPixelsPerSecond = 240;
 
@@ -20,6 +30,9 @@ export class ProjectileController extends Component {
 
     private model: ProjectileModel | null = null;
     private context: ProjectileContext | null = null;
+
+    /** The normalized launch direction, or null before initialize. */
+    get direction(): Point | null { return this.model?.direction ?? null; }
 
     /** Configure once before activation. The projectile never retains the shooter's node. */
     initialize(position: Point, direction: Point, context: ProjectileContext): void {
@@ -45,6 +58,8 @@ export class ProjectileController extends Component {
         this.node.setPosition(position.x, position.y, this.node.position.z);
         if (result.hitIndex !== null) targets[result.hitIndex].health.takeDamage(this.damage);
         if (result.finished) {
+            const finish: ProjectileFinish = { position, hit: result.hitIndex !== null };
+            this.node.emit(ProjectileController.FINISHED, finish);
             this.node.active = false;
             this.node.removeFromParent();
             this.node.destroy();

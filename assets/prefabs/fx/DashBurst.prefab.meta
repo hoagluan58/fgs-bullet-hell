@@ -2,12 +2,12 @@
   "ver": "1.1.43",
   "importer": "prefab",
   "imported": true,
-  "uuid": "e39f4c6c-aae3-4438-a4ae-c491f0d92499",
+  "uuid": "e9b9accd-fa40-425e-855a-9e256f799ad4",
   "files": [
     ".json"
   ],
   "subMetas": {},
   "userData": {
-    "syncNodeName": "Bullet"
+    "syncNodeName": "DashBurst"
   }
 }

@@ -10,6 +10,9 @@ export class HealthController extends Component {
     /** Emitted on this node once, after lethal damage updates health. No arguments. */
     static readonly DIED = 'health-died';
 
+    /** Emitted on this node with the DamageResult each time damage lowers health, before DIED on a lethal hit. */
+    static readonly DAMAGED = 'health-damaged';
+
     private model: HealthModel | null = null;
 
     /** Call once during actor setup, before querying health or applying damage. */
@@ -29,9 +32,10 @@ export class HealthController extends Component {
      */
     setInvulnerable(source: string, active: boolean): void { this.health.setInvulnerable(source, active); }
 
-    /** Applies damage and emits DIED once. Invalid damage throws without changing health. */
+    /** Applies damage, emits DAMAGED when health drops and DIED once. Invalid damage throws without changing health. */
     takeDamage(amount: number): DamageResult {
         const result = this.health.takeDamage(amount);
+        if (result.damageApplied > 0) this.node.emit(HealthController.DAMAGED, result);
         if (result.died) this.node.emit(HealthController.DIED);
         return result;
     }

@@ -111,6 +111,14 @@ test('shooting resets while no target exists and handles fractional intervals co
 const bullet = (position = origin, direction = { x: 1, y: 0 }, lifetime = 5) =>
     new ProjectileModel(position, direction, 100, 4, lifetime, bounds);
 
+test('a bullet reports a copy of its normalized launch direction', () => {
+    const projectile = bullet(origin, { x: 0, y: -3 });
+    const direction = projectile.direction;
+    assert.deepEqual(direction, { x: 0, y: -1 });
+    direction.y = 5;
+    assert.deepEqual(projectile.direction, { x: 0, y: -1 });
+});
+
 test('bullets copy and normalize launch direction and travel straight', () => {
     const direction = { x: 2, y: 0 };
     const projectile = bullet(origin, direction);

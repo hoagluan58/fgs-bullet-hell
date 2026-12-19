@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const readJson = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+const prefabUuid = path => readJson(`../assets/prefabs/${path}.prefab.meta`).uuid;
 const scriptType = path => {
     const hex = readJson(`../assets/scripts/${path}.ts.meta`).uuid.replaceAll('-', '');
     return hex.slice(0, 5) + Buffer.from(hex.slice(5) + '0', 'hex').toString('base64').slice(0, 18);
@@ -15,7 +16,8 @@ const scenePlayer = scene => {
 };
 
 for (const [name, scripts, maxHealth] of [
-    ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody', 'player/PlayerAutoShoot', 'player/abilities/PlayerDash'], 100],
+    ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody', 'player/PlayerAutoShoot', 'player/abilities/PlayerDash',
+        'fx/SpriteTint', 'fx/HitFlash', 'player/visuals/PlayerDashVisual', 'player/visuals/PlayerDeathEffect'], 100],
     ['ChaserEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage'], 30],
     ['ShooterEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/SingleShotAttack'], 30],
 ]) {
@@ -41,11 +43,18 @@ for (const [name, scripts, maxHealth] of [
     });
 }
 
-test('player prefab configures auto-shoot range and interval', () => {
+test('player prefab configures auto-shoot range, interval and projectile', () => {
     const prefab = readJson('../assets/prefabs/Player.prefab');
     const autoShoot = prefab.find(entry => entry.__type__ === scriptType('player/PlayerAutoShoot'));
     assert.equal(autoShoot.rangePixels, 300);
     assert.equal(autoShoot.intervalSeconds, 0.5);
+    assert.equal(autoShoot.projectilePrefab?.__uuid__, prefabUuid('PlayerBullet'));
+});
+
+test('shooter prefab fires the enemy bullet', () => {
+    const prefab = readJson('../assets/prefabs/ShooterEnemy.prefab');
+    const attack = prefab.find(entry => entry.__type__ === scriptType('enemy/behaviors/SingleShotAttack'));
+    assert.equal(attack.projectilePrefab?.__uuid__, prefabUuid('EnemyBullet'));
 });
 
 test('player prefab configures its dash ability and dash opacity', () => {
@@ -56,7 +65,27 @@ test('player prefab configures its dash ability and dash opacity', () => {
     assert.equal(dash.speedPixelsPerSecond, 960);
     assert.equal(dash.durationSeconds, 0.15);
     assert.equal(dash.cooldownSeconds, 1);
-    assert.equal(prefab.find(entry => entry.__type__ === scriptType('player/PlayerView')).dashOpacity, 128);
+    assert.equal(prefab.find(entry => entry.__type__ === scriptType('player/visuals/PlayerDashVisual')).dashOpacity, 128);
+});
+
+test('player prefab configures its hidden dash shield and feedback effects', () => {
+    const prefab = readJson('../assets/prefabs/Player.prefab');
+    const find = script => prefab.find(entry => entry.__type__ === scriptType(script));
+    const dashVisual = find('player/visuals/PlayerDashVisual');
+    const shield = prefab[dashVisual.shield.__id__];
+    assert.equal(shield._name, 'DashShield');
+    assert.equal(shield._active, false, 'the shield shows only while dashing');
+    assert.equal(prefab[shield._parent.__id__], prefab[prefab[0].data.__id__]);
+    assert.equal(dashVisual.burstEffect.__uuid__, prefabUuid('fx/DashBurst'));
+    assert.equal(dashVisual.afterimageEffect.__uuid__, prefabUuid('fx/DashGhost'));
+    assert.equal(dashVisual.afterimageIntervalSeconds, 0.03);
+    assert.equal(find('player/visuals/PlayerDeathEffect').effect.__uuid__, prefabUuid('fx/PlayerExplosion'));
+    const flash = find('fx/HitFlash');
+    assert.equal(flash.durationSeconds, 0.12);
+    assert.deepEqual(flash.color, { __type__: 'cc.Color', r: 255, g: 80, b: 80, a: 255 });
+    const view = find('player/PlayerView');
+    assert.deepEqual(Object.keys(view).filter(key => !key.startsWith('_') && !['node', '__type__'].includes(key)), [],
+        'PlayerView only positions the player; feedback settings belong to the visual components');
 });
 
 test('game scene links its player instance and enemy spawner to the actor prefabs', () => {
@@ -78,7 +107,8 @@ test('game scene links its player instance and enemy spawner to the actor prefab
         ['ChaserEnemy', 'ShooterEnemy'].map(name => readJson(`../assets/prefabs/${name}.prefab.meta`).uuid));
     const combat = scene.find(entry => entry.__type__ === scriptType('combat/CombatController'));
     assert.equal(scene[combat.player.__id__], player);
-    assert.equal(combat.bulletPrefab.__uuid__, readJson('../assets/prefabs/Bullet.prefab.meta').uuid);
+    // Attacks own their projectiles, so the scene holds no bullet references an editor save could clear.
+    assert.deepEqual(Object.keys(combat).filter(key => /bullet|projectile/i.test(key)), []);
     assert.equal(scene[combat.node.__id__], scene[spawner.node.__id__]);
 });
 
@@ -123,17 +153,45 @@ test('shooter has a distinct view and no movement or contact damage component', 
     assert.ok(visual._components.some(ref => prefab[ref.__id__].__type__ === scriptType('enemy/ShooterView')));
 });
 
-test('bullet prefab contains its flight configuration and independent visual child', () => {
-    const prefab = readJson('../assets/prefabs/Bullet.prefab');
+for (const [name, spark] of [['PlayerBullet', 'PlayerBulletSpark'], ['EnemyBullet', 'EnemyBulletSpark']]) {
+    test(`${name} prefab contains its flight configuration and a root view that turns its Visual child`, () => {
+        const prefab = readJson(`../assets/prefabs/${name}.prefab`);
+        const root = prefab[prefab[0].data.__id__];
+        assert.equal(root._name, name);
+        const components = root._components.map(ref => prefab[ref.__id__]);
+        const flight = components.find(component => component.__type__ === scriptType('projectile/ProjectileController'));
+        assert.equal(flight.speedPixelsPerSecond, 240);
+        assert.equal(flight.damage, 10);
+        assert.equal(flight.lifetimeSeconds, 5);
+        assert.equal(components.find(component => component.__type__ === scriptType('combat/CombatBody')).radiusPixels, 4);
+        assert.ok(!components.some(component => component.__type__ === 'cc.Sprite'), 'art belongs on the Visual child');
+        const visual = prefab[root._children[0].__id__];
+        assert.equal(visual._name, 'Visual');
+        const view = components.find(component => component.__type__ === scriptType('projectile/ProjectileView'));
+        assert.equal(prefab[view.art.__id__], visual);
+        assert.equal(view.launchEffect.__uuid__, prefabUuid(`fx/${spark}`));
+        assert.equal(view.impactEffect.__uuid__, prefabUuid(`fx/${spark}`));
+        assert.equal(prefab.filter(entry => entry.__type__ === scriptType('projectile/ProjectileView')).length, 1);
+        assert.ok(prefab.some(entry => entry.__type__ === 'cc.Sprite' && entry._spriteFrame?.__uuid__));
+    });
+}
+
+test('effect prefabs fade out and remove themselves', () => {
+    for (const name of ['PlayerBulletSpark', 'EnemyBulletSpark', 'DashBurst', 'DashGhost', 'PlayerExplosion']) {
+        const prefab = readJson(`../assets/prefabs/fx/${name}.prefab`);
+        const root = prefab[prefab[0].data.__id__];
+        assert.equal(root._name, name);
+        const components = root._components.map(ref => prefab[ref.__id__]);
+        assert.equal(components.filter(component => component.__type__ === 'cc.UIOpacity').length, 1, name);
+        const fade = components.find(component => component.__type__ === scriptType('fx/FadeOutEffect'));
+        assert.ok(fade?._enabled && fade.durationSeconds > 0, `${name} needs an enabled FadeOutEffect`);
+    }
+});
+
+test('dash afterimage prefab has a root sprite for the player frame', () => {
+    const prefab = readJson('../assets/prefabs/fx/DashGhost.prefab');
     const root = prefab[prefab[0].data.__id__];
-    const components = root._components.map(ref => prefab[ref.__id__]);
-    const flight = components.find(component => component.__type__ === scriptType('projectile/ProjectileController'));
-    assert.equal(flight.speedPixelsPerSecond, 240);
-    assert.equal(flight.damage, 10);
-    assert.equal(flight.lifetimeSeconds, 5);
-    assert.equal(components.find(component => component.__type__ === scriptType('combat/CombatBody')).radiusPixels, 4);
-    const visual = prefab[root._children[0].__id__];
-    assert.ok(visual._components.some(ref => prefab[ref.__id__].__type__ === scriptType('projectile/ProjectileView')));
+    assert.ok(root._components.some(ref => prefab[ref.__id__].__type__ === 'cc.Sprite'));
 });
 
 const componentsOf = (file, node) => node._components.map(ref => file[ref.__id__]);

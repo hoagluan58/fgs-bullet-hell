@@ -163,6 +163,10 @@
       "__id__": 11
     },
     "intervalSeconds": 2,
+    "projectilePrefab": {
+      "__uuid__": "e39f4c6c-aae3-4438-a4ae-c491f0d92499",
+      "__expectedType__": "cc.Prefab"
+    },
     "_id": ""
   },
   {

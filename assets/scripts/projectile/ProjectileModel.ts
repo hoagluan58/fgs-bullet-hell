@@ -10,6 +10,7 @@ export interface ProjectileStep {
 /** Owns straight-line flight and termination. Damage and node lifetime belong to the caller. */
 export class ProjectileModel {
     private currentPosition: Point;
+    private readonly unitDirection: Point;
     private readonly velocity: Point;
     private readonly radius: number;
     private readonly bounds: Bounds;
@@ -33,6 +34,7 @@ export class ProjectileModel {
             throw new Error('Projectile requires a finite position and ordered bounds large enough for its radius.');
         }
         this.currentPosition = { ...position };
+        this.unitDirection = { x: normalized.x, y: normalized.y };
         this.velocity = { x: normalized.x * speedPixelsPerSecond, y: normalized.y * speedPixelsPerSecond };
         this.radius = radius;
         this.bounds = { ...bounds };
@@ -42,6 +44,9 @@ export class ProjectileModel {
     }
 
     get position(): Point { return { ...this.currentPosition }; }
+
+    /** The normalized launch direction; flight is straight, so it never changes. */
+    get direction(): Point { return { ...this.unitDirection }; }
 
     /**
      * Moves up to deltaSeconds, clipped by walls and lifetime first, then stops at the earliest

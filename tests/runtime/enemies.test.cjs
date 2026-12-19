@@ -25,9 +25,22 @@ class Node {
     addComponent(Type) { const c = new Type(); c.node = this; this.components.push(c); return c; }
     getComponent(Type) { return this.components.find(c => c instanceof Type) ?? null; }
     getComponents(Type) { return this.components.filter(c => c instanceof Type); }
+    getComponentInChildren(Type) {
+        for (const child of this.children) {
+            const found = child.getComponent(Type) ?? child.getComponentInChildren(Type);
+            if (found) return found;
+        }
+        return null;
+    }
     setPosition(x, y, z = 0) { this.position = { x, y, z }; }
     addChild(child) { child.parent = this; }
-    setSiblingIndex() {}
+    getSiblingIndex() { return this.parent ? this.parent.children.indexOf(this) : 0; }
+    setSiblingIndex(index) {
+        const siblings = this.parent?.children;
+        if (!siblings) return;
+        siblings.splice(siblings.indexOf(this), 1);
+        siblings.splice(Math.max(0, Math.min(index, siblings.length)), 0, this);
+    }
     getWorldPosition(out) {
         const parent = this.parent?.getWorldPosition({}) ?? { x: 0, y: 0, z: 0 };
         return Object.assign(out, { x: this.position.x + parent.x, y: this.position.y + parent.y, z: 0 });
@@ -45,7 +58,8 @@ class Node {
     off(event, callback, target) {
         this.events.set(event, (this.events.get(event) ?? []).filter(c => c.callback !== callback || c.target !== target));
     }
-    emit(event) { for (const c of [...(this.events.get(event) ?? [])]) c.callback.call(c.target); }
+    // Like Cocos, passes the event arguments to each listener.
+    emit(event, ...args) { for (const c of [...(this.events.get(event) ?? [])]) c.callback.call(c.target, ...args); }
 }
 class Component {
     isEnabled = true;
@@ -62,6 +76,8 @@ class Component {
 }
 class UITransform extends Component {
     width = 896; height = 480; anchorX = 0.5; anchorY = 0.5;
+    get contentSize() { return { width: this.width, height: this.height }; }
+    setContentSize(size) { this.width = size.width; this.height = size.height; }
     convertToNodeSpaceAR(position, out) {
         const world = this.node.getWorldPosition({});
         return Object.assign(out, { x: position.x - world.x, y: position.y - world.y, z: 0 });
@@ -142,20 +158,32 @@ const { ChaseMovement } = load('enemy/behaviors/ChaseMovement.ts');
 const { ContactDamage } = load('enemy/behaviors/ContactDamage.ts');
 const { SingleShotAttack } = load('enemy/behaviors/SingleShotAttack.ts');
 const { ProjectileController } = load('projectile/ProjectileController.ts');
+const { ProjectileView } = load('projectile/ProjectileView.ts');
 const { EnemySpawnController } = load('enemy/EnemySpawnController.ts');
 const { PlayerAutoShoot } = load('player/PlayerAutoShoot.ts');
 const { PlayerController } = load('player/PlayerController.ts');
 const { PlayerView } = load('player/PlayerView.ts');
 const { PlayerDash } = load('player/abilities/PlayerDash.ts');
+const { SpriteTint } = load('fx/SpriteTint.ts');
+const { HitFlash } = load('fx/HitFlash.ts');
+const { PlayerDashVisual } = load('player/visuals/PlayerDashVisual.ts');
+const { PlayerDeathEffect } = load('player/visuals/PlayerDeathEffect.ts');
 const { MatchController } = load('match/MatchController.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
+// Instances are named after the prefab, so tests can tell which prefab each shot used.
+const bulletPrefab = name => new Prefab(name, () => {
+    const node = new Node(name); node.addComponent(CombatBody).radiusPixels = 4;
+    node.addComponent(ProjectileController); return node;
+});
+const playerBullet = bulletPrefab('PlayerBullet');
+const enemyBullet = bulletPrefab('EnemyBullet');
 function target() {
     const node = new Node('Player');
     const health = node.addComponent(HealthController); health.initialize(100);
     const snapshot = { position: { x: 0, y: 0 }, radius: 24, health };
     const shots = [];
     const context = { bounds, halted: false, getTarget: () => health.isDead || !node.valid ? null : snapshot,
-        fireProjectile: (position, direction) => shots.push({ position: { ...position }, direction: { ...direction } }) };
+        fireProjectile: (prefab, position, direction) => shots.push({ prefab, position: { ...position }, direction: { ...direction } }) };
     return { node, health, snapshot, shots, context };
 }
 function enemy(context, behaviors) {
@@ -164,6 +192,8 @@ function enemy(context, behaviors) {
     node.addComponent(CombatBody).radiusPixels = 16;
     const actor = node.addComponent(EnemyController); actor.initialize(context);
     for (const Type of behaviors) node.addComponent(Type);
+    const attack = node.getComponent(SingleShotAttack);
+    if (attack) attack.projectilePrefab = enemyBullet;
     for (const component of node.components) component.onLoad?.();
     return node;
 }
@@ -237,18 +267,14 @@ test('combat provider converts world position to floor space and rejects dead or
     const spawner = floor.addComponent(EnemySpawnController);
     const player = target(); player.node.parent = floor; player.node.setPosition(30, 40);
     player.node.addComponent(CombatBody).radiusPixels = 24;
-    player.node.addComponent(PlayerAutoShoot).onLoad();
-    const bulletRoot = new Node('BulletPrefab');
-    bulletRoot.addComponent(ProjectileController); bulletRoot.addComponent(CombatBody);
+    const autoShoot = player.node.addComponent(PlayerAutoShoot);
+    autoShoot.projectilePrefab = playerBullet; autoShoot.onLoad();
     const combat = floor.addComponent(CombatController);
-    combat.player = player.node; combat.bulletPrefab = { data: bulletRoot, create: () => {
-        const node = new Node('Bullet'); node.addComponent(CombatBody).radiusPixels = 4;
-        node.addComponent(ProjectileController); return node;
-    } };
+    combat.player = player.node;
     combat.start();
     assert.deepEqual(combat.getTarget().position, { x: 30, y: 40 });
     assert.equal(combat.getTarget().radius, 24);
-    combat.fireProjectile({ x: -100, y: 40 }, { x: 1, y: 0 });
+    combat.fireProjectile(enemyBullet, { x: -100, y: 40 }, { x: 1, y: 0 });
     const projectiles = floor.children.find(child => child.name === 'Projectiles');
     assert.equal(projectiles.children.length, 1);
     projectiles.children[0].getComponent(ProjectileController).lateUpdate(1);
@@ -287,6 +313,20 @@ test('spawner supplies context before activation, shares its population limit, a
     spawner.update(1); assert.equal(enemies.children.length, 2);
 });
 
+// Loads the player feedback components as Player.prefab configures them; effects are plain named prefabs.
+function addPlayerVisuals(player) {
+    const shield = new Node('Shield'); shield.parent = player;
+    player.addComponent(SpriteTint);
+    player.addComponent(HitFlash);
+    const dashVisual = player.addComponent(PlayerDashVisual);
+    dashVisual.shield = shield;
+    dashVisual.burstEffect = new Prefab('Burst');
+    dashVisual.afterimageEffect = new Prefab('Ghost', () => {
+        const node = new Node('Ghost'); node.addComponent(UITransform); node.addComponent(Sprite); return node;
+    });
+    player.addComponent(PlayerDeathEffect).effect = new Prefab('Explosion');
+    for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onLoad();
+}
 function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {}) {
     const floor = new Node('Floor'); floor.setPosition(400, 200);
     floor.addComponent(UITransform);
@@ -303,27 +343,25 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {})
     const player = new Node('Player'); player.parent = floor;
     const health = player.addComponent(HealthController);
     player.addComponent(CombatBody).radiusPixels = 24;
-    const autoShoot = player.addComponent(PlayerAutoShoot); autoShoot.onLoad();
+    const autoShoot = player.addComponent(PlayerAutoShoot);
+    autoShoot.projectilePrefab = playerBullet; autoShoot.onLoad();
     let controller = null;
     let dash = null;
     if (controlled) {
         // Loads and enables the player as Cocos activation would; the controller initializes health.
         const size = player.addComponent(UITransform); size.width = 48; size.height = 48;
         player.addComponent(Sprite);
-        player.addComponent(PlayerView).onLoad();
+        player.addComponent(PlayerView);
         controller = player.addComponent(PlayerController);
         dash = player.addComponent(PlayerDash); dash.key = dashKey;
         controller.onLoad(); dash.onLoad();
+        addPlayerVisuals(player);
         controller.onEnable(); dash.onEnable();
     } else {
         health.initialize(100);
     }
     const combat = floor.addComponent(CombatController);
-    const bullet = () => {
-        const node = new Node('Bullet'); node.addComponent(CombatBody).radiusPixels = 4;
-        node.addComponent(ProjectileController); return node;
-    };
-    combat.player = player; combat.bulletPrefab = { data: bullet(), create: bullet };
+    combat.player = player;
     spawner.onLoad();
     const container = name => floor.children.find(child => child.name === name)?.children ?? [];
     // Spawns every free slot, loads the new enemies as Cocos activation would, and places them.
@@ -417,7 +455,7 @@ test('enemy bullets pass through other enemies and damage only the player', () =
     const scene = arena(1);
     scene.combat.start();
     const [bystander] = scene.spawn({ x: -100, y: 0 });
-    scene.combat.fireProjectile({ x: -200, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, { x: -200, y: 0 }, { x: 1, y: 0 });
     flyAll(scene, 1);
     assert.equal(hp(bystander), 30);
     assert.equal(scene.health.currentHealth, 90);
@@ -539,7 +577,7 @@ test('enemy bullets fly through a dashing player and hit once the dash ends', t 
     press(KeyCode.SPACE);
     scene.controller.update(0.1);
     // Starts overlapping the player (x = 424, radius 24) and is still overlapping after this step.
-    scene.combat.fireProjectile({ x: 410, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, { x: 410, y: 0 }, { x: 1, y: 0 });
     flyAll(scene, 0.05);
     assert.equal(scene.bullets().length, 1);
     assert.equal(scene.health.currentHealth, 100);
@@ -621,7 +659,7 @@ test('an invulnerable but tangible player absorbs enemy bullets without damage',
     const scene = dashScene(t);
     scene.combat.start();
     scene.health.setInvulnerable('shield', true);
-    scene.combat.fireProjectile({ x: -100, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, { x: -100, y: 0 }, { x: 1, y: 0 });
     flyAll(scene, 1);
     assert.equal(scene.bullets().length, 0);
     assert.equal(scene.health.currentHealth, 100);
@@ -665,7 +703,11 @@ test('the dash key is configurable', t => {
 
 // Adds behaviors to a spawned enemy and loads them as Cocos activation would.
 const behave = (node, ...behaviors) => {
-    for (const Type of behaviors) node.addComponent(Type).onLoad();
+    for (const Type of behaviors) {
+        const behavior = node.addComponent(Type);
+        if (behavior instanceof SingleShotAttack) behavior.projectilePrefab = enemyBullet;
+        behavior.onLoad();
+    }
     return node;
 };
 
@@ -676,7 +718,7 @@ test('halted combat reports no target, creates no projectiles, and tolerates a s
     scene.combat.halt(); scene.combat.halt();
     assert.equal(scene.combat.halted, true);
     assert.equal(scene.combat.getTarget(), null);
-    scene.combat.fireProjectile({ x: -100, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, { x: -100, y: 0 }, { x: 1, y: 0 });
     assert.equal(scene.bullets().length, 0);
 });
 
@@ -714,7 +756,7 @@ test('a halted spawner adds no enemies', () => {
 test('halted enemy bullets stay in place and do not hit the player', () => {
     const scene = arena(1);
     scene.combat.start();
-    scene.combat.fireProjectile({ x: -100, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, { x: -100, y: 0 }, { x: 1, y: 0 });
     flyAll(scene, 0.1);
     scene.combat.halt();
     flyAll(scene, 1);
@@ -1279,4 +1321,206 @@ test('a result controller without its match fails on load, and outside boot fail
     results.match = scene.match;
     results.onLoad();
     assert.throws(() => results.start(), /UIRoot prefab/);
+});
+
+// Visual feedback: effects are plain prefabs here, so tests check where they spawn, not how they look.
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `expected ${actual} to be near ${expected}`);
+const tint = scene => { const { r, g, b, a } = scene.player.getComponent(Sprite).color; return { r, g, b, a }; };
+const named = (parent, name) => parent.children.filter(child => child.name === name);
+// A bullet as PlayerBullet.prefab builds it: the view on the root, the sprites on an Art child it turns.
+function viewedBullet(container, effects = {}) {
+    const node = new Node('Bullet'); node.parent = container;
+    node.addComponent(CombatBody).radiusPixels = 4;
+    const flight = node.addComponent(ProjectileController);
+    const art = new Node('Art'); art.parent = node;
+    const view = node.addComponent(ProjectileView);
+    Object.assign(view, { art, ...effects });
+    view.onLoad();
+    return { node, flight, art, view };
+}
+
+test('a projectile turns its art, not its root, to its travel direction', () => {
+    for (const [direction, angle] of [[{ x: 0, y: 1 }, 0], [{ x: 1, y: 0 }, -90], [{ x: -1, y: 0 }, 90], [{ x: 0, y: -1 }, -180]]) {
+        const { node, flight, art, view } = viewedBullet(new Node('Projectiles'));
+        flight.initialize({ x: 0, y: 0 }, direction, { bounds, halted: false, getTargets: () => [] });
+        view.start();
+        near(art.angle, angle);
+        assert.equal(node.angle, undefined);
+    }
+});
+
+test('a projectile spawns its launch effect where it is fired and its impact effect where it stops', () => {
+    const player = target();
+    const container = new Node('Projectiles');
+    const { flight, view } = viewedBullet(container, { launchEffect: new Prefab('Launch'), impactEffect: new Prefab('Impact') });
+    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] });
+    view.start();
+    assert.deepEqual(named(container, 'Launch')[0].position, { x: -100, y: 0, z: 0 });
+    flight.lateUpdate(1);
+    const [impact] = named(container, 'Impact');
+    // The 4-pixel bullet stops where it touches the player's 24-pixel radius.
+    near(impact.position.x, -28);
+    assert.deepEqual(container.children.map(child => child.name), ['Launch', 'Impact']);
+});
+
+test('a projectile announces where it stopped and whether it hit', () => {
+    const player = target();
+    for (const [targets, hit, x] of [[[player.snapshot], true, -28], [[], false, 444]]) {
+        const container = new Node('Projectiles');
+        const node = new Node('Bullet'); node.parent = container;
+        node.addComponent(CombatBody).radiusPixels = 4;
+        const flight = node.addComponent(ProjectileController);
+        const finishes = [];
+        node.on(ProjectileController.FINISHED, finish => finishes.push({ finish, parent: node.parent }));
+        flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => targets });
+        flight.lateUpdate(10);
+        assert.equal(finishes.length, 1);
+        assert.equal(finishes[0].finish.hit, hit);
+        near(finishes[0].finish.position.x, x);
+        assert.equal(finishes[0].parent, container, 'listeners must still find the container');
+    }
+});
+
+test('each attack fires the projectile prefab it names', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const [shooter] = scene.spawn({ x: 100, y: 0 });
+    scene.autoShoot.lateUpdate(0.5);
+    behave(shooter, SingleShotAttack).getComponent(SingleShotAttack).update(2);
+    assert.deepEqual(scene.bullets().map(bullet => bullet.name), ['PlayerBullet', 'EnemyBullet']);
+});
+
+test('combat starts without any projectile prefab of its own', () => {
+    const scene = arena(1);
+    assert.doesNotThrow(() => scene.combat.start());
+    assert.equal('playerBulletPrefab' in scene.combat || 'enemyBulletPrefab' in scene.combat, false);
+});
+
+test('attacks reject a missing projectile prefab or one that cannot fly', () => {
+    const flightless = new Prefab('Flightless', () => { const node = new Node('Flightless'); node.addComponent(CombatBody); return node; });
+    for (const prefab of [null, flightless]) {
+        const player = new Node('Player'); player.addComponent(HealthController);
+        const autoShoot = player.addComponent(PlayerAutoShoot); autoShoot.projectilePrefab = prefab;
+        assert.throws(() => autoShoot.onLoad(), /PlayerAutoShoot requires a projectile prefab/);
+        const shooter = enemy(target().context, []);
+        const attack = shooter.addComponent(SingleShotAttack); attack.projectilePrefab = prefab;
+        assert.throws(() => attack.onLoad(), /SingleShotAttack requires a projectile prefab/);
+    }
+});
+
+test('health emits damaged with the damage result for each hit that lowers health, before died', () => {
+    const node = new Node('Actor');
+    const health = node.addComponent(HealthController); health.initialize(20);
+    const events = [];
+    node.on(HealthController.DAMAGED, result => events.push(result));
+    node.on(HealthController.DIED, () => events.push('died'));
+    health.takeDamage(0);
+    health.setInvulnerable('test', true); health.takeDamage(5); health.setInvulnerable('test', false);
+    assert.deepEqual(events, [], 'hits that change nothing must not emit');
+    health.takeDamage(5); health.takeDamage(50); health.takeDamage(5);
+    assert.deepEqual(events, [{ damageApplied: 5, died: false }, { damageApplied: 15, died: true }, 'died']);
+});
+
+test('a dash announces its start and end once each, including when death cuts it short', t => {
+    const scene = dashScene(t);
+    const events = [];
+    scene.player.on(PlayerDash.STARTED, () => events.push('started'));
+    scene.player.on(PlayerDash.ENDED, () => events.push('ended'));
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    scene.controller.update(0.05);
+    scene.controller.update(0.2);
+    scene.controller.update(0.9);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    releaseKey(KeyCode.KEY_D);
+    scene.player.getComponent(HealthController).setInvulnerable('dash', false);
+    scene.health.takeDamage(100);
+    assert.deepEqual(events, ['started', 'ended', 'started', 'ended']);
+});
+
+test('a damaging hit tints the player until the flash ends, keeping the dash translucency', t => {
+    const scene = dashScene(t);
+    const flash = scene.player.getComponent(HitFlash);
+    scene.health.takeDamage(10);
+    assert.deepEqual(tint(scene), { r: 255, g: 80, b: 80, a: 255 });
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    assert.deepEqual(tint(scene), { r: 255, g: 80, b: 80, a: 128 });
+    flash.update(0.12);
+    assert.deepEqual(tint(scene), { r: 255, g: 255, b: 255, a: 128 });
+    scene.controller.update(0.2);
+    assert.deepEqual(tint(scene), { r: 255, g: 255, b: 255, a: 255 });
+    releaseKey(KeyCode.KEY_D);
+});
+
+test('a hit absorbed during a dash does not flash the player', t => {
+    const scene = dashScene(t);
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    scene.health.takeDamage(10);
+    assert.deepEqual(tint(scene), { r: 255, g: 255, b: 255, a: 128 });
+    releaseKey(KeyCode.KEY_D);
+});
+
+test('a dash shows the shield and bursts where it starts; death spawns the death effect where the player was', t => {
+    const scene = dashScene(t);
+    const [shield] = named(scene.player, 'Shield');
+    assert.equal(shield.active, false, 'the shield starts hidden');
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    assert.equal(shield.active, true);
+    assert.deepEqual(named(scene.floor, 'Burst').map(burst => burst.position), [{ x: 0, y: 0, z: 0 }]);
+    scene.controller.update(0.2);
+    releaseKey(KeyCode.KEY_D);
+    assert.equal(shield.active, false);
+    const { x, y } = scene.player.position;
+    scene.health.takeDamage(100);
+    assert.equal(scene.player.active, false);
+    assert.deepEqual(named(scene.floor, 'Explosion').map(explosion => explosion.position), [{ x, y, z: 0 }]);
+});
+
+test('dash afterimages take the player sprite and size and sit behind the player', t => {
+    const scene = dashScene(t);
+    const visual = scene.player.getComponent(PlayerDashVisual);
+    scene.player.getComponent(Sprite).spriteFrame = 'player-frame';
+    visual.update(0.016);
+    assert.equal(named(scene.floor, 'Ghost').length, 0, 'no afterimage before a dash');
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.016);
+    visual.update(0.016);
+    releaseKey(KeyCode.KEY_D);
+    const [ghost] = named(scene.floor, 'Ghost');
+    assert.equal(ghost.getComponent(Sprite).spriteFrame, 'player-frame');
+    assert.deepEqual(ghost.getComponent(UITransform).contentSize, { width: 48, height: 48 });
+    assert.ok(scene.floor.children.indexOf(ghost) < scene.floor.children.indexOf(scene.player));
+});
+
+test('the dash visual rejects an afterimage prefab without a sprite', () => {
+    const player = new Node('Player');
+    player.addComponent(UITransform); player.addComponent(Sprite);
+    player.addComponent(SpriteTint).onLoad();
+    const visual = player.addComponent(PlayerDashVisual);
+    Object.assign(visual, { shield: new Node('Shield'), burstEffect: new Prefab('Burst'), afterimageEffect: new Prefab('Ghost') });
+    assert.throws(() => visual.onLoad(), /afterimage prefab requires a Sprite/);
+});
+
+test('sprite tint restores the resting color as each override clears', () => {
+    const node = new Node('Actor');
+    node.addComponent(Sprite).color = new Color(10, 20, 30, 200);
+    const spriteTint = node.addComponent(SpriteTint); spriteTint.onLoad();
+    const color = () => { const { r, g, b, a } = node.getComponent(Sprite).color; return { r, g, b, a }; };
+    spriteTint.setAlpha(50);
+    spriteTint.setFlash(new Color(255, 0, 0, 0));
+    assert.deepEqual(color(), { r: 255, g: 0, b: 0, a: 50 });
+    spriteTint.setAlpha(null);
+    assert.deepEqual(color(), { r: 255, g: 0, b: 0, a: 200 });
+    spriteTint.setFlash(null);
+    assert.deepEqual(color(), { r: 10, g: 20, b: 30, a: 200 });
+    for (const alpha of [-1, 256, 1.5, Number.NaN]) assert.throws(() => spriteTint.setAlpha(alpha), /integer from 0 to 255/);
 });
