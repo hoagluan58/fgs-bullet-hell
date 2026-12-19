@@ -10,7 +10,11 @@ The player spawns at the center of the floor using `textures/player/Player.png`.
 
 Player code lives in `assets/scripts/player`: `PlayerModel` owns position, movement and bounds without Cocos dependencies; `PlayerView` displays position; `PlayerController` connects the existing `InputService`, model and view. The player is a child of the floor so bounds come from its parent's `UITransform`, inset by the player's dimensions. Keep these transforms unscaled and unrotated. Change `speedPixelsPerSecond` on the controller in the Inspector to tune movement. Future input devices can supply model axes without changing movement rules, and visual changes belong in the view.
 
-Run the movement and scene checks with Node.js 24 or newer: `node --test tests/*.test.mjs`. Preview `boot` and hold WASD, including diagonals and opposite keys, to check movement. Move against each wall and switch focus while holding a key to check stopping and input cleanup.
+Enemies appear as stationary red circles (32 pixels across), starting immediately and spawning once per second at random positions across the floor, up to 20 enemies. Their full bodies stay inside the walls. They have no movement, attacks or collisions yet; placements may overlap other enemies or the player. Tune `intervalSeconds` and `maxEnemies` on the floor's `EnemySpawnController` in the Inspector before previewing. Disabling the controller pauses spawning; re-enabling it resumes without clearing enemies.
+
+Enemy spawning lives in `assets/scripts/enemy`. `EnemySpawnModel` owns timing and the population limit, `EnemySpawnRule` defines the placement contract, and `RandomEnemySpawnRule` samples uniformly inside floor bounds inset by the enemy radius. To add another placement rule, implement `pickPosition(bounds)` and pass it to the model where the controller creates it. Node creation and the placeholder appearance stay in the controller. Randomness is injected into the random rule for deterministic tests. Like the player, the spawner uses unscaled, unrotated floor-local coordinates.
+
+Run the movement, spawn and scene checks with Node.js 24 or newer: `node --test tests/*.test.mjs`. Preview `boot` and hold WASD, including diagonals and opposite keys, to check movement. Move against each wall and switch focus while holding a key to check stopping and input cleanup. Check that red enemies appear throughout the floor, stay still, and stop spawning at 20; restart the preview to see a new random layout.
 
 ## Web builds
 

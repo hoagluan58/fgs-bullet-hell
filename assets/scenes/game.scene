@@ -504,6 +504,9 @@
       },
       {
         "__id__": 20
+      },
+      {
+        "__id__": 42
       }
     ],
     "_prefab": null,
@@ -1208,5 +1211,18 @@
     "__prefab": null,
     "speedPixelsPerSecond": 240,
     "_id": "ad2dae0e-e145-48cd-bbdb-958271d3e661"
+  },
+  {
+    "__type__": "adbedTPKg1M95BQqTBLceIl",
+    "_name": "",
+    "_objFlags": 0,
+    "node": {
+      "__id__": 18
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "intervalSeconds": 1,
+    "maxEnemies": 20,
+    "_id": "35c82b93-16aa-4af3-bd7c-854928d00984"
   }
 ]
