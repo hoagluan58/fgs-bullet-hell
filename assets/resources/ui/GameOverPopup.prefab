@@ -155,7 +155,7 @@
       "a": 160
     },
     "_spriteFrame": {
-      "__uuid__": "7d8f9b89-4fd1-4c9f-a3ab-38ec7cded7ca@f9941",
+      "__uuid__": "9795e21b-0280-4b51-b4af-986d5f110105@f9941",
       "__expectedType__": "cc.SpriteFrame"
     },
     "_type": 0,
@@ -223,13 +223,13 @@
     },
     "_children": [
       {
+        "__id__": 27
+      },
+      {
         "__id__": 17
       },
       {
         "__id__": 22
-      },
-      {
-        "__id__": 27
       }
     ],
     "_active": true,
@@ -460,7 +460,7 @@
     "_isBold": false,
     "_isUnderline": false,
     "_underlineHeight": 2,
-    "_cacheMode": 1,
+    "_cacheMode": 2,
     "_id": ""
   },
   {
@@ -583,7 +583,7 @@
     "_isBold": false,
     "_isUnderline": false,
     "_underlineHeight": 2,
-    "_cacheMode": 1,
+    "_cacheMode": 2,
     "_id": ""
   },
   {
@@ -890,7 +890,7 @@
     "_isBold": false,
     "_isUnderline": false,
     "_underlineHeight": 2,
-    "_cacheMode": 1,
+    "_cacheMode": 2,
     "_id": ""
   },
   {
