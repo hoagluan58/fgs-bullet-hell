@@ -19,9 +19,16 @@ export async function loadConfig(name: string, loader: ConfigLoader, report: Con
 
 /** Reads return undefined for missing, null or invalid values. Only invalid values are reported. */
 export class ConfigSection {
+    /** Dotted location of this section, used in reports, for example `player.dash`. */
+    readonly path: string;
     private readonly values: Readonly<Record<string, unknown>>;
+    private readonly report: ConfigReport;
 
-    constructor(data: unknown, private readonly path: string, private readonly report: ConfigReport = warn) {
+    // Fields are declared rather than written as constructor parameter properties, which Node's
+    // type stripping rejects; tests import this file directly.
+    constructor(data: unknown, path: string, report: ConfigReport = warn) {
+        this.path = path;
+        this.report = report;
         if (isRecord(data)) {
             this.values = data;
             return;
@@ -34,10 +41,27 @@ export class ConfigSection {
         return new ConfigSection(this.value(key), this.pathTo(key), this.report);
     }
 
+    /** True when the key holds a value other than null. */
+    has(key: string): boolean {
+        const value = this.value(key);
+        return value !== undefined && value !== null;
+    }
+
+    /** The keys this section holds, in their stored order. */
+    keys(): string[] {
+        return Object.keys(this.values);
+    }
+
     /** Accepts finite numbers within the inclusive range. */
     number(key: string, { min = -Infinity, max = Infinity } = {}): number | undefined {
         return this.read(key, `a finite number from ${min} to ${max}`, (value): value is number =>
             typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max);
+    }
+
+    /** Accepts safe integers within the inclusive range. */
+    integer(key: string, { min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER } = {}): number | undefined {
+        return this.read(key, `a whole number from ${min} to ${max}`, (value): value is number =>
+            typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max);
     }
 
     boolean(key: string): boolean | undefined {
