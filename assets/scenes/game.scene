@@ -20,7 +20,9 @@
     ],
     "_active": true,
     "_components": [],
-    "_prefab": null,
+    "_prefab": {
+      "__id__": 42
+    },
     "autoReleaseAssets": false,
     "_globals": {
       "__id__": 8
@@ -507,6 +509,9 @@
       },
       {
         "__id__": 38
+      },
+      {
+        "__id__": 41
       }
     ],
     "_prefab": null,
@@ -1101,10 +1106,16 @@
     "intervalSeconds": 1,
     "maxEnemies": 20,
     "_id": "35c82b93-16aa-4af3-bd7c-854928d00984",
-    "enemyPrefab": {
-      "__uuid__": "0be7de78-2ad2-4d29-9d35-b5379073bebe",
-      "__expectedType__": "cc.Prefab"
-    }
+    "enemyPrefabs": [
+      {
+        "__uuid__": "0be7de78-2ad2-4d29-9d35-b5379073bebe",
+        "__expectedType__": "cc.Prefab"
+      },
+      {
+        "__uuid__": "0da8c0fd-e88e-4f60-9812-a2cdf9cebf9d",
+        "__expectedType__": "cc.Prefab"
+      }
+    ]
   },
   {
     "__type__": "cc.PrefabInfo",
@@ -1128,5 +1139,33 @@
     "mountedComponents": [],
     "propertyOverrides": [],
     "removedComponents": []
+  },
+  {
+    "__type__": "14692V8//1FfYaqRleiJZqW",
+    "_name": "",
+    "_objFlags": 0,
+    "node": {
+      "__id__": 18
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "player": {
+      "__id__": 37
+    },
+    "bulletPrefab": {
+      "__uuid__": "e39f4c6c-aae3-4438-a4ae-c491f0d92499",
+      "__expectedType__": "cc.Prefab"
+    },
+    "_id": ""
+  },
+  {
+    "__type__": "cc.PrefabInfo",
+    "fileId": "",
+    "targetOverrides": [],
+    "nestedPrefabInstanceRoots": [
+      {
+        "__id__": 37
+      }
+    ]
   }
 ]

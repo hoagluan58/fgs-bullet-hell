@@ -9,8 +9,9 @@ const scriptType = path => {
 };
 
 for (const [name, scripts, maxHealth] of [
-    ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController'], 100],
-    ['Enemy', ['enemy/EnemyController', 'enemy/EnemyView', 'combat/HealthController'], 30],
+    ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody'], 100],
+    ['ChaserEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage'], 30],
+    ['ShooterEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/SingleShotAttack'], 30],
 ]) {
     test(`${name} prefab has its complete actor components and configured health`, () => {
         const prefab = readJson(`../assets/prefabs/${name}.prefab`);
@@ -41,18 +42,55 @@ test('game scene links its player instance and enemy spawner to the actor prefab
     assert.equal(info.asset.__uuid__, readJson('../assets/prefabs/Player.prefab.meta').uuid);
     assert.equal(scene[info.root.__id__], player);
     assert.equal(scene[info.instance.__id__].__type__, 'cc.PrefabInstance');
+    const sceneRoot = scene.find(entry => entry.__type__ === 'cc.Scene');
+    const scenePrefabInfo = scene[sceneRoot._prefab?.__id__];
+    assert.ok(scenePrefabInfo?.nestedPrefabInstanceRoots?.some(ref => scene[ref.__id__] === player),
+        'Cocos scene loading must expand the linked player prefab before component initialization');
     const prefab = readJson('../assets/prefabs/Player.prefab');
     assert.equal(info.fileId, prefab[prefab[prefab[0].data.__id__]._prefab.__id__].fileId);
     const spawner = scene.find(entry => entry.__type__ === scriptType('enemy/EnemySpawnController'));
-    assert.equal(spawner.enemyPrefab.__uuid__, readJson('../assets/prefabs/Enemy.prefab.meta').uuid);
+    assert.deepEqual(spawner.enemyPrefabs.map(ref => ref.__uuid__),
+        ['ChaserEnemy', 'ShooterEnemy'].map(name => readJson(`../assets/prefabs/${name}.prefab.meta`).uuid));
+    const combat = scene.find(entry => entry.__type__ === scriptType('combat/CombatController'));
+    assert.equal(scene[combat.player.__id__], player);
+    assert.equal(combat.bulletPrefab.__uuid__, readJson('../assets/prefabs/Bullet.prefab.meta').uuid);
+    assert.equal(scene[combat.node.__id__], scene[spawner.node.__id__]);
 });
 
-test('enemy prefab retains the 32-pixel red circle appearance', () => {
-    const prefab = readJson('../assets/prefabs/Enemy.prefab');
+test('chaser prefab retains its red circle on a separate visual child', () => {
+    const prefab = readJson('../assets/prefabs/ChaserEnemy.prefab');
     const root = prefab[prefab[0].data.__id__];
-    const components = root._components.map(ref => prefab[ref.__id__]);
+    const visual = prefab[root._children[0].__id__];
+    assert.equal(visual._name, 'Visual');
+    const components = visual._components.map(ref => prefab[ref.__id__]);
     assert.deepEqual(components.find(component => component.__type__ === 'cc.UITransform')._contentSize,
         { __type__: 'cc.Size', width: 32, height: 32 });
     assert.deepEqual(components.find(component => component.__type__ === 'cc.Graphics')._fillColor,
         { __type__: 'cc.Color', r: 220, g: 65, b: 65, a: 255 });
+    assert.ok(components.some(component => component.__type__ === scriptType('enemy/EnemyView')));
+    assert.ok(!root._components.some(ref => prefab[ref.__id__].__type__ === 'cc.Graphics'));
+});
+
+test('shooter has a distinct view and no movement or contact damage component', () => {
+    const prefab = readJson('../assets/prefabs/ShooterEnemy.prefab');
+    const root = prefab[prefab[0].data.__id__];
+    const components = root._components.map(ref => prefab[ref.__id__]);
+    for (const script of ['enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage']) {
+        assert.ok(!components.some(component => component.__type__ === scriptType(script)));
+    }
+    const visual = prefab[root._children[0].__id__];
+    assert.ok(visual._components.some(ref => prefab[ref.__id__].__type__ === scriptType('enemy/ShooterView')));
+});
+
+test('bullet prefab contains its flight configuration and independent visual child', () => {
+    const prefab = readJson('../assets/prefabs/Bullet.prefab');
+    const root = prefab[prefab[0].data.__id__];
+    const components = root._components.map(ref => prefab[ref.__id__]);
+    const flight = components.find(component => component.__type__ === scriptType('projectile/ProjectileController'));
+    assert.equal(flight.speedPixelsPerSecond, 240);
+    assert.equal(flight.damage, 10);
+    assert.equal(flight.lifetimeSeconds, 5);
+    assert.equal(components.find(component => component.__type__ === scriptType('combat/CombatBody')).radiusPixels, 4);
+    const visual = prefab[root._children[0].__id__];
+    assert.ok(visual._components.some(ref => prefab[ref.__id__].__type__ === scriptType('projectile/ProjectileView')));
 });

@@ -1,14 +1,14 @@
 import type { EnemySpawnRule, SpawnBounds, SpawnPosition } from './EnemySpawnRule';
 
 /** Owns spawn timing and population limits without depending on Cocos. */
-export class EnemySpawnModel {
+export class EnemySpawnModel<Position extends SpawnPosition = SpawnPosition> {
     private readonly bounds: SpawnBounds;
-    private readonly rule: EnemySpawnRule;
+    private readonly rule: EnemySpawnRule<Position>;
     private readonly intervalSeconds: number;
     private readonly maxEnemies: number;
     private elapsedSeconds: number;
 
-    constructor(bounds: SpawnBounds, rule: EnemySpawnRule, intervalSeconds: number, maxEnemies: number) {
+    constructor(bounds: SpawnBounds, rule: EnemySpawnRule<Position>, intervalSeconds: number, maxEnemies: number) {
         if (![bounds.left, bounds.right, bounds.bottom, bounds.top].every(Number.isFinite)
             || bounds.left > bounds.right || bounds.bottom > bounds.top) {
             throw new Error(`Enemy spawn bounds must be finite and ordered: ${JSON.stringify(bounds)}.`);
@@ -25,7 +25,7 @@ export class EnemySpawnModel {
     }
 
     /** Returns due positions; the caller owns enemy creation and the current live count. */
-    update(deltaSeconds: number, enemyCount: number): SpawnPosition[] {
+    update(deltaSeconds: number, enemyCount: number): Position[] {
         if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) return [];
         if (enemyCount >= this.maxEnemies) {
             // Time at capacity must not accumulate a burst when a slot opens.

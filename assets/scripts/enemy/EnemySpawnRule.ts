@@ -11,8 +11,8 @@ export interface SpawnPosition {
 }
 
 /** Selects an enemy center within the supplied parent-local pixel bounds. */
-export interface EnemySpawnRule {
-    pickPosition(bounds: SpawnBounds): SpawnPosition;
+export interface EnemySpawnRule<Position extends SpawnPosition = SpawnPosition> {
+    pickPosition(bounds: SpawnBounds): Position;
 }
 
 /** Uniform placement across the floor. Random must return a value in [0, 1). */

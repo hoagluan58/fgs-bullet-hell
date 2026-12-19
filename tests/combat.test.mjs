@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+
+// Cocos uses extensionless TypeScript imports; resolve them for Node's native TS runner.
+registerHooks({ resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith('.') && context.parentURL?.endsWith('.ts')) {
+        const url = new URL(`${specifier}.ts`, context.parentURL);
+        if (existsSync(url)) return nextResolve(url.href, context);
+    }
+    return nextResolve(specifier, context);
+} });
+
+const { circlesOverlap, segmentHitsCircle, directionTo } = await import('../assets/scripts/combat/CombatGeometry.ts');
+const { ChaseModel } = await import('../assets/scripts/enemy/ChaseModel.ts');
+const { ContactDamageModel } = await import('../assets/scripts/enemy/ContactDamageModel.ts');
+const { ShotTimer } = await import('../assets/scripts/enemy/ShotTimer.ts');
+const { ProjectileModel } = await import('../assets/scripts/projectile/ProjectileModel.ts');
+const { RandomEnemyTypeSpawnRule } = await import('../assets/scripts/enemy/RandomEnemyTypeSpawnRule.ts');
+const bounds = { left: -100, right: 100, bottom: -100, top: 100 };
+const origin = { x: 0, y: 0 };
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
+
+test('circle contact includes touching edges but excludes separated bodies', () => {
+    assert.equal(circlesOverlap(origin, 16, { x: 40, y: 0 }, 24), true);
+    assert.equal(circlesOverlap(origin, 16, { x: 40.1, y: 0 }, 24), false);
+});
+
+test('swept hits cover crossings, tangents, initial overlap and zero-length segments', () => {
+    assert.equal(segmentHitsCircle({ x: -80, y: 0 }, { x: 80, y: 0 }, origin, 10), true);
+    assert.equal(segmentHitsCircle({ x: -80, y: 10 }, { x: 80, y: 10 }, origin, 10), true);
+    assert.equal(segmentHitsCircle({ x: -80, y: 11 }, { x: 80, y: 11 }, origin, 10), false);
+    assert.equal(segmentHitsCircle(origin, origin, origin, 10), true);
+    assert.equal(segmentHitsCircle({ x: 20, y: 0 }, { x: 20, y: 0 }, origin, 10), false);
+    assert.equal(directionTo(origin, origin), null);
+});
+
+test('chasing has constant cardinal and diagonal speed without mutating positions', () => {
+    const model = new ChaseModel(60);
+    const cardinal = model.move(origin, { x: 90, y: 0 }, 0.5, bounds, 16);
+    const diagonal = model.move(origin, { x: 90, y: 90 }, 0.5, bounds, 16);
+    near(Math.hypot(cardinal.x, cardinal.y), 30);
+    near(Math.hypot(diagonal.x, diagonal.y), 30);
+    assert.deepEqual(origin, { x: 0, y: 0 });
+});
+
+test('chasing is independent of update frequency and cannot overshoot the target or walls', () => {
+    const model = new ChaseModel(60);
+    let position = origin;
+    for (let i = 0; i < 30; i++) position = model.move(position, { x: 90, y: 90 }, 1 / 60, bounds, 16);
+    const expected = model.move(origin, { x: 90, y: 90 }, 0.5, bounds, 16);
+    near(position.x, expected.x); near(position.y, expected.y);
+    assert.deepEqual(model.move(origin, { x: 1, y: 0 }, 10, bounds, 16), { x: 1, y: 0 });
+    assert.deepEqual(model.move(origin, { x: 500, y: 500 }, 100, bounds, 16), { x: 84, y: 84 });
+    assert.deepEqual(model.move(origin, origin, 1, bounds, 16), origin);
+    for (const dt of [-1, NaN, Infinity]) assert.deepEqual(model.move(origin, { x: 50, y: 0 }, dt, bounds, 16), origin);
+    for (const speed of [-1, NaN, Infinity]) assert.throws(() => new ChaseModel(speed), /speed/);
+});
+
+test('contact damage hits immediately and repeats only after its cooldown', () => {
+    const contact = new ContactDamageModel(10, 1);
+    assert.equal(contact.update(0, true), 10);
+    assert.equal(contact.update(0.25, true), 0);
+    assert.equal(contact.update(0.5, true), 0);
+    assert.equal(contact.update(0.25, true), 10);
+    assert.equal(contact.update(100, true), 10);
+});
+
+test('leaving and re-entering contact cannot bypass cooldown; each attacker has its own timer', () => {
+    const contact = new ContactDamageModel(10, 1);
+    contact.update(0, true);
+    assert.equal(contact.update(0.1, false), 0);
+    assert.equal(contact.update(0.1, true), 0);
+    assert.equal(new ContactDamageModel(10, 1).update(0, true), 10);
+    contact.update(1, false);
+    assert.equal(contact.update(0, true), 10);
+    for (const dt of [-1, NaN, Infinity]) assert.equal(contact.update(dt, true), 0);
+    assert.throws(() => new ContactDamageModel(-1, 1), /damage/i);
+    assert.throws(() => new ContactDamageModel(10, 0), /interval/i);
+});
+
+test('contact cooldown accepts fractional frames that add up to its interval', () => {
+    const contact = new ContactDamageModel(10, 1);
+    contact.update(0, true);
+    for (let i = 0; i < 9; i++) assert.equal(contact.update(0.1, true), 0);
+    assert.equal(contact.update(0.1, true), 10);
+});
+
+test('shooting waits for its first interval, preserves remainder and drops missed shots', () => {
+    const timer = new ShotTimer(1);
+    assert.equal(timer.update(0, true), false);
+    assert.equal(timer.update(0.75, true), false);
+    assert.equal(timer.update(0.5, true), true);
+    assert.equal(timer.update(0.75, true), true);
+    assert.equal(timer.update(10.25, true), true);
+    assert.equal(timer.update(0, true), false);
+    assert.equal(timer.update(0.75, true), true);
+});
+
+test('shooting resets while no target exists and handles fractional intervals consistently', () => {
+    const timer = new ShotTimer(1);
+    timer.update(0.9, true);
+    assert.equal(timer.update(10, false), false);
+    assert.equal(timer.update(0.9, true), false);
+    assert.equal(timer.update(0.1, true), true);
+    for (const dt of [-1, NaN, Infinity]) assert.equal(timer.update(dt, true), false);
+    for (const interval of [0, -1, NaN, Infinity]) assert.throws(() => new ShotTimer(interval), /interval/i);
+});
+
+const bullet = (position = origin, direction = { x: 1, y: 0 }, lifetime = 5) =>
+    new ProjectileModel(position, direction, 100, 4, lifetime, bounds);
+
+test('bullets copy and normalize launch direction and travel straight', () => {
+    const direction = { x: 2, y: 0 };
+    const projectile = bullet(origin, direction);
+    direction.y = 10;
+    projectile.step(0.25, null);
+    assert.deepEqual(projectile.position, { x: 25, y: 0 });
+    projectile.step(0.25, { position: { x: 0, y: 70 }, radius: 10 });
+    assert.deepEqual(projectile.position, { x: 50, y: 0 });
+});
+
+test('fast bullets hit a crossed target once and cannot damage again', () => {
+    const projectile = bullet({ x: -80, y: 0 });
+    const target = { position: origin, radius: 24 };
+    assert.deepEqual(projectile.step(2, target), { hit: true, finished: true });
+    assert.deepEqual(projectile.step(2, target), { hit: false, finished: true });
+});
+
+test('bullets expire at lifetime or wall before testing targets beyond those limits', () => {
+    const short = bullet(origin, { x: 1, y: 0 }, 0.1);
+    assert.deepEqual(short.step(1, { position: { x: 60, y: 0 }, radius: 10 }), { hit: false, finished: true });
+    near(short.position.x, 10);
+    const wall = bullet();
+    assert.deepEqual(wall.step(10, { position: { x: 150, y: 0 }, radius: 10 }), { hit: false, finished: true });
+    near(wall.position.x, 96);
+});
+
+test('bullets continue without a living target and reject invalid launch configuration', () => {
+    const projectile = bullet();
+    assert.deepEqual(projectile.step(0.1, null), { hit: false, finished: false });
+    for (const dt of [-1, NaN, Infinity]) {
+        projectile.step(dt, null);
+        near(projectile.position.x, 10);
+    }
+    assert.throws(() => bullet(origin, origin), /direction/i);
+    assert.throws(() => bullet(origin, { x: 1, y: 0 }, 0), /lifetime/i);
+});
+
+test('projectile lifetime expires when fractional frames reach its configured duration', () => {
+    const projectile = new ProjectileModel(origin, { x: 1, y: 0 }, 1, 4, 5, bounds);
+    let result;
+    for (let i = 0; i < 300; i++) result = projectile.step(1 / 60, null);
+    assert.equal(result.finished, true);
+    near(projectile.position.x, 5);
+});
+
+test('enemy selection chooses each type before placing it within its own footprint', () => {
+    const samples = [0, 0, 0, 0.99, 0.99, 0.99];
+    const rule = new RandomEnemyTypeSpawnRule([{ width: 32, height: 32 }, { width: 80, height: 60 }], () => samples.shift());
+    assert.deepEqual(rule.pickPosition(bounds), { x: -84, y: -84, prefabIndex: 0 });
+    const second = rule.pickPosition(bounds);
+    assert.equal(second.prefabIndex, 1);
+    assert.ok(second.x <= 60 && second.y <= 70);
+    assert.throws(() => new RandomEnemyTypeSpawnRule([]), /prefab/i);
+});
