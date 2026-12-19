@@ -7,6 +7,14 @@ import { EffectPool } from './EffectPool';
  * played; destroying parent also removes it.
  */
 export function spawnEffect(prefab: Prefab, parent: Node, x: number, y: number): Node {
-    const pool = parent.getComponent(EffectPool) ?? parent.addComponent(EffectPool);
-    return pool.spawn(prefab, x, y);
+    return effectPoolOf(parent).spawn(prefab, x, y);
+}
+
+/** Creates up to count idle effects of prefab in parent, so its first spawns there need not instantiate. */
+export function prewarmEffect(prefab: Prefab, parent: Node, count: number): void {
+    effectPoolOf(parent).prewarm(prefab, count);
+}
+
+function effectPoolOf(parent: Node): EffectPool {
+    return parent.getComponent(EffectPool) ?? parent.addComponent(EffectPool);
 }

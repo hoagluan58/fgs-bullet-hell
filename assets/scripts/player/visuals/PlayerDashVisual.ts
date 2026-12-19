@@ -1,4 +1,5 @@
 import { _decorator, Component, Node, Prefab, Sprite, UITransform } from 'cc';
+import type { PrewarmsSpawns, SpawnPrewarmer } from '../../combat/SpawnPrewarm';
 import { spawnEffect } from '../../fx/spawnEffect';
 import { SpriteTint } from '../../fx/SpriteTint';
 import { TrailTimer } from '../../fx/TrailTimer';
@@ -15,7 +16,7 @@ const MAX_OPACITY = 255;
  */
 @ccclass('PlayerDashVisual')
 @requireComponent([SpriteTint, PlayerDash, UITransform])
-export class PlayerDashVisual extends Component {
+export class PlayerDashVisual extends Component implements PrewarmsSpawns {
     @property({ range: [0, MAX_OPACITY, 1], slide: true, tooltip: 'Sprite alpha (0–255) while dashing, showing the invulnerable window.' })
     dashOpacity = 128;
 
@@ -59,6 +60,11 @@ export class PlayerDashVisual extends Component {
     onDestroy(): void {
         this.node.off(PlayerDash.STARTED, this.onDashStarted, this);
         this.node.off(PlayerDash.ENDED, this.onDashEnded, this);
+    }
+
+    /** Both effects play in the player's parent. */
+    prewarmSpawns(prewarmer: SpawnPrewarmer, parent: Node): void {
+        for (const effect of [this.burstEffect, this.afterimageEffect]) if (effect) prewarmer.effect(effect, parent);
     }
 
     update(deltaSeconds: number): void {

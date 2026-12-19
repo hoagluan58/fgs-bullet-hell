@@ -1,6 +1,7 @@
 import { _decorator, Component, Node, Prefab } from 'cc';
 import { HealthController } from '../../combat/HealthController';
 import type { DamageResult } from '../../combat/HealthModel';
+import type { PrewarmsSpawns, SpawnPrewarmer } from '../../combat/SpawnPrewarm';
 import { spawnEffect } from '../../fx/spawnEffect';
 
 const { ccclass, property, requireComponent } = _decorator;
@@ -12,7 +13,7 @@ const { ccclass, property, requireComponent } = _decorator;
  */
 @ccclass('EnemyEffects')
 @requireComponent(HealthController)
-export class EnemyEffects extends Component {
+export class EnemyEffects extends Component implements PrewarmsSpawns {
     @property({ type: Prefab, tooltip: 'Optional one-shot effect spawned where the enemy appears.' })
     arrivalEffect: Prefab | null = null;
 
@@ -26,6 +27,13 @@ export class EnemyEffects extends Component {
 
     onDestroy(): void {
         this.node.off(HealthController.DAMAGED, this.onDamaged, this);
+    }
+
+    /** Both effects play in the floor, the parent of the spawner's container. */
+    prewarmSpawns(prewarmer: SpawnPrewarmer, container: Node): void {
+        const floor = container.parent;
+        if (!floor) return;
+        for (const effect of [this.arrivalEffect, this.deathEffect]) if (effect) prewarmer.effect(effect, floor);
     }
 
     // On every appearance, including a pooled enemy's reuse. The spawner places and parents the enemy before

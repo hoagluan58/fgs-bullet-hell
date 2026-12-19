@@ -5,6 +5,8 @@ import { EnemyController } from './EnemyController';
 import { CombatBody } from '../combat/CombatBody';
 import { HealthController } from '../combat/HealthController';
 import type { CombatContext, CombatTarget } from '../combat/CombatContext';
+import { prewarmSpawnsOf } from '../combat/SpawnPrewarm';
+import type { SpawnPrewarmer } from '../combat/SpawnPrewarm';
 import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
 import type { EnemyConfig, EnemySpawnerConfig } from '../config/GameplayConfig';
 import { RandomEnemyTypeSpawnRule } from './RandomEnemyTypeSpawnRule';
@@ -104,6 +106,19 @@ export class EnemySpawnController extends Component {
                 enemy.setPosition(position.x, position.y, 0);
             });
         }
+    }
+
+    /**
+     * Fills each enemy pool to maxEnemies, the most that can ever be alive, so no enemy is instantiated mid-fight,
+     * then has each enemy prefab prewarm what it spawns. Call after this component has loaded.
+     */
+    prewarm(prewarmer: SpawnPrewarmer): void {
+        const { config, enemies } = this;
+        if (!config || !enemies) throw new Error('Enemy spawner must load before it is prewarmed.');
+        this.enemyPrefabs.forEach((prefab, index) => {
+            this.pools[index].prewarm(config.maxEnemies);
+            prewarmSpawnsOf(prefab.data, prewarmer, enemies);
+        });
     }
 
     /**

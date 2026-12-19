@@ -1,5 +1,6 @@
 import { _decorator, Component, Prefab } from 'cc';
 import { directionTo } from '../../combat/CombatGeometry';
+import type { PrewarmsSpawns, SpawnPrewarmer } from '../../combat/SpawnPrewarm';
 import type { ProjectileConfig } from '../../config/GameplayConfig';
 import { ProjectileSpawner } from '../../projectile/ProjectileSpawner';
 import { EnemyController } from '../EnemyController';
@@ -9,7 +10,7 @@ const { ccclass, property, requireComponent } = _decorator;
 
 @ccclass('SingleShotAttack')
 @requireComponent(EnemyController)
-export class SingleShotAttack extends Component {
+export class SingleShotAttack extends Component implements PrewarmsSpawns {
     /** Emitted on this node with the shot's unit direction, right after a projectile is fired. */
     static readonly FIRED = 'single-shot-fired';
 
@@ -32,6 +33,10 @@ export class SingleShotAttack extends Component {
         const config = this.actor.behaviorConfig('singleShot', 'SingleShotAttack');
         this.timer = new ShotTimer(config.intervalSeconds);
         this.projectile = config.projectile;
+    }
+
+    prewarmSpawns(prewarmer: SpawnPrewarmer): void {
+        if (this.projectilePrefab) prewarmer.projectile(this.projectilePrefab);
     }
 
     /** How far the next shot has charged, from 0 to 1; 0 before load and while there is no target. */

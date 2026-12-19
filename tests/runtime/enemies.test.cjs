@@ -95,10 +95,12 @@ class Component {
     getComponent(Type) { return this.node.getComponent(Type); }
 }
 class UITransform extends Component {
+    static conversions = 0;
     width = 896; height = 480; anchorX = 0.5; anchorY = 0.5;
     get contentSize() { return { width: this.width, height: this.height }; }
     setContentSize(size) { this.width = size.width; this.height = size.height; }
     convertToNodeSpaceAR(position, out) {
+        UITransform.conversions++;
         const world = this.node.getWorldPosition({});
         return Object.assign(out, { x: position.x - world.x, y: position.y - world.y, z: 0 });
     }
@@ -346,10 +348,17 @@ test('projectile controller applies a swept hit once and releases the projectile
     assert.equal(flight.direction, null);
 });
 
-test('combat provider converts world position to floor space and rejects dead or destroyed targets', () => {
+test('combat provider reports the player in floor space and rejects dead or destroyed targets', () => {
     const floor = new Node('Floor'); floor.setPosition(400, 200);
     floor.addComponent(UITransform);
     const spawner = floor.addComponent(EnemySpawnController);
+    spawner.enemyPrefabs = [new Prefab('Enemy', () => {
+        const node = new Node('Enemy'); node.addComponent(UITransform).width = 32;
+        node.addComponent(CombatBody).radiusPixels = 16; node.addComponent(HealthController); node.addComponent(EnemyController);
+        return node;
+    })];
+    spawner.configure(spawnerConfig(1), enemyConfigs('Enemy'));
+    spawner.onLoad();
     const player = target(); player.node.parent = floor; player.node.setPosition(30, 40);
     player.node.addComponent(CombatBody).radiusPixels = 24;
     const autoShoot = player.node.addComponent(PlayerAutoShoot);
@@ -358,8 +367,10 @@ test('combat provider converts world position to floor space and rejects dead or
     const combat = floor.addComponent(CombatController);
     combat.player = player.node;
     combat.start();
+    const conversions = UITransform.conversions;
     assert.deepEqual(combat.getTarget().position, { x: 30, y: 40 });
     assert.equal(combat.getTarget().radius, 24);
+    assert.equal(UITransform.conversions, conversions, 'the player is already in floor space');
     combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 40 }, { x: 1, y: 0 });
     const projectiles = floor.children.find(child => child.name === 'Projectiles');
     assert.equal(projectiles.children.length, 1);
@@ -414,7 +425,7 @@ function addPlayerVisuals(player) {
     for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onLoad();
     for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onEnable?.();
 }
-function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {}) {
+function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE, decorateEnemy = () => {} } = {}) {
     const floor = new Node('Floor'); floor.setPosition(400, 200);
     floor.addComponent(UITransform);
     const spawner = floor.addComponent(EnemySpawnController);
@@ -423,6 +434,7 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {})
         const size = node.addComponent(UITransform); size.width = 32; size.height = 32;
         node.addComponent(CombatBody).radiusPixels = 16;
         node.addComponent(HealthController); node.addComponent(EnemyController);
+        decorateEnemy(node);
         return node;
     };
     spawner.enemyPrefabs = [new Prefab('Enemy', createEnemy)];
@@ -2082,4 +2094,91 @@ test('scene teardown destroys idle projectiles and enemies and releases their pr
     assert.equal(bullet.valid, false);
     assert.equal(enemy.valid, false);
     assert.equal(enemyPrefab.refs, 0);
+});
+
+// Counts how often prefab is instantiated from now on.
+function counted(prefab) {
+    const create = prefab.create;
+    prefab.created = 0;
+    prefab.create = () => { prefab.created++; return create(); };
+    return prefab;
+}
+
+test('a prewarmed pool spawns its idle nodes before instantiating, and fills no further than maxIdle', () => {
+    const prefab = counted(new Prefab('Spark'));
+    const pool = new PoolService(prefab, { maxIdle: 2 });
+    pool.prewarm(3);
+    assert.equal(prefab.created, 2);
+    pool.prewarm(2);
+    assert.equal(prefab.created, 2, 'already full');
+    const parent = new Node('Floor');
+    pool.spawn(parent); pool.spawn(parent);
+    assert.equal(prefab.created, 2);
+    pool.spawn(parent);
+    assert.equal(prefab.created, 3);
+});
+
+test('prewarmed nodes stay detached and unloaded until they are spawned', () => {
+    class Probe extends Component { onLoad() {} }
+    const instances = [];
+    const pool = new PoolService(new Prefab('Enemy', () => {
+        const node = new Node('Enemy'); node.addComponent(Probe); instances.push(node); return node;
+    }), { maxIdle: 1 });
+    instances.length = 0;
+    pool.prewarm(1);
+    const [idle] = instances;
+    assert.ok(!idle.parent, "detached");
+    assert.notEqual(idle.getComponent(Probe).loaded, true);
+    assert.equal(pool.spawn(new Node('Enemies')), idle);
+    assert.equal(idle.getComponent(Probe).loaded, true);
+});
+
+test('a pool refuses a prewarm count that is negative or fractional, and a prewarm once disposed', () => {
+    const pool = new PoolService(new Prefab('Spark'), { maxIdle: 2 });
+    assert.throws(() => pool.prewarm(-1), /nonnegative integer; received -1/);
+    assert.throws(() => pool.prewarm(1.5), /nonnegative integer; received 1.5/);
+    pool.dispose();
+    assert.throws(() => pool.prewarm(1), /disposed/);
+});
+
+test('combat start creates the fight\'s enemies, projectiles and effects ahead of play, out of the scene', () => {
+    const launch = counted(new Prefab('Launch')), impact = counted(new Prefab('Impact'));
+    const shot = counted(new Prefab('Shot', () => {
+        const node = new Node('Shot'); node.addComponent(CombatBody).radiusPixels = 4; node.addComponent(ProjectileController);
+        const art = new Node('Art'); art.parent = node;
+        Object.assign(node.addComponent(ProjectileView), { art, launchEffect: launch, impactEffect: impact });
+        return node;
+    }));
+    const arrival = counted(new Prefab('Arrival')), death = counted(new Prefab('Death'));
+    const scene = arena(2, { controlled: true, decorateEnemy: node => {
+        node.addComponent(SingleShotAttack).projectilePrefab = shot;
+        Object.assign(node.addComponent(EnemyEffects), { arrivalEffect: arrival, deathEffect: death });
+    } });
+    const enemyPrefab = counted(scene.spawner.enemyPrefabs[0]);
+    const playerShot = counted(bulletPrefab('PlayerShot'));
+    scene.autoShoot.projectilePrefab = playerShot;
+    const dashVisual = scene.player.getComponent(PlayerDashVisual);
+    const [burst, ghost] = [counted(dashVisual.burstEffect), counted(dashVisual.afterimageEffect)];
+    const explosion = counted(scene.player.getComponent(PlayerDeathEffect).effect);
+    const floorChildren = [...scene.floor.children];
+    scene.combat.start();
+    assert.deepEqual([enemyPrefab, shot, playerShot].map(prefab => prefab.created), [2, 16, 16]);
+    assert.deepEqual([launch, impact, arrival, death, burst, ghost, explosion].map(prefab => prefab.created), [8, 8, 8, 8, 8, 8, 8]);
+    assert.deepEqual(scene.floor.children.filter(child => !floorChildren.includes(child)).map(child => child.name), ['Projectiles']);
+    assert.deepEqual(scene.bullets(), [], 'idle until fired');
+    // Play uses what was prewarmed, in the parents each component spawns into.
+    const [first] = scene.spawn({ x: 100, y: 0 }, { x: -100, y: 0 });
+    scene.combat.fireProjectile(shot, PROJECTILE, { x: 0, y: 100 }, { x: 0, y: -1 });
+    first.getComponent(HealthController).takeDamage(30);
+    scene.health.takeDamage(100);
+    const created = [enemyPrefab, shot, launch, arrival, death, explosion].map(prefab => prefab.created);
+    assert.deepEqual(created, [2, 16, 8, 8, 8, 8]);
+    assert.equal(named(scene.floor, 'Arrival').length, 2);
+    assert.equal(named(scene.floor.children.find(child => child.name === 'Projectiles'), 'Launch').length, 1);
+});
+
+test('combat refuses a player that is not a direct child of the floor', () => {
+    const scene = arena(1);
+    const holder = new Node('Holder'); holder.parent = scene.floor; scene.player.parent = holder;
+    assert.throws(() => scene.combat.start(), /player "Player" to be a direct child of the floor "Floor"/);
 });

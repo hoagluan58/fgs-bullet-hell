@@ -2,6 +2,8 @@ import { Node, Prefab } from 'cc';
 import { PoolService } from '../../framework/services/pool/PoolService';
 import { CombatBody } from '../combat/CombatBody';
 import type { ProjectileContext } from '../combat/CombatContext';
+import { prewarmSpawnsOf } from '../combat/SpawnPrewarm';
+import type { SpawnPrewarmer } from '../combat/SpawnPrewarm';
 import type { Point } from '../combat/CombatGeometry';
 import type { ProjectileConfig } from '../config/GameplayConfig';
 import { ProjectileController } from './ProjectileController';
@@ -36,6 +38,12 @@ export class ProjectileSpawner {
             if (!controller) throw new Error(`Projectile prefab "${prefab.name}" requires ProjectileController on its root.`);
             controller.initialize(position, direction, context, config, () => pool.recycle(projectile));
         });
+    }
+
+    /** Creates up to count idle projectiles of prefab, then has the prefab prewarm the effects it plays in the container. */
+    prewarm(prefab: Prefab, count: number, prewarmer: SpawnPrewarmer): void {
+        this.poolFor(prefab).prewarm(count);
+        prewarmSpawnsOf(prefab.data, prewarmer, this.container);
     }
 
     /** Destroys every projectile, flying or idle, the container and every effect in it. */

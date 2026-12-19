@@ -1,4 +1,4 @@
-import { _decorator, Component, isValid, Node, Prefab, UITransform, Vec3 } from 'cc';
+import { _decorator, Component, isValid, Node, Prefab, UITransform } from 'cc';
 import type { ProjectileConfig } from '../config/GameplayConfig';
 import { EnemySpawnController } from '../enemy/EnemySpawnController';
 import { PlayerAutoShoot } from '../player/PlayerAutoShoot';
@@ -7,8 +7,16 @@ import { CombatBody } from './CombatBody';
 import type { CombatContext, CombatTarget, PlayerCombatContext, ProjectileContext } from './CombatContext';
 import type { Bounds, Point } from './CombatGeometry';
 import { HealthController } from './HealthController';
+import { prewarmEffect } from '../fx/spawnEffect';
+import { prewarmSpawnsOf } from './SpawnPrewarm';
+import type { SpawnPrewarmer } from './SpawnPrewarm';
 
 const { ccclass, property, requireComponent } = _decorator;
+
+// Created per projectile prefab before play. A typical fight has fewer in flight; more are instantiated as needed.
+const PREWARMED_PROJECTILES_PER_PREFAB = 16;
+// Created per effect prefab and parent before play: about one dash's afterimages, or a few overlapping sparks.
+const PREWARMED_EFFECTS_PER_PREFAB = 8;
 
 /**
  * Scene composition root: supplies target access and projectile creation to enemy behaviors and the player.
@@ -28,8 +36,6 @@ export class CombatController extends Component implements CombatContext {
     private enemyProjectiles: ProjectileContext | null = null;
     private disposed = false;
     private isHalted = false;
-    private readonly targetWorld = new Vec3();
-    private readonly targetLocal = new Vec3();
 
     // start runs after scene onLoad callbacks have initialized the player's health.
     start(): void {
@@ -41,6 +47,9 @@ export class CombatController extends Component implements CombatContext {
         if (!this.floor || !spawner || !this.playerHealth || !this.playerBody || !autoShoot) {
             throw new Error('Combat requires a floor UITransform, EnemySpawnController and a player with HealthController, CombatBody and PlayerAutoShoot.');
         }
+        if (this.player?.parent !== this.node) {
+            throw new Error(`Combat requires the player "${this.player?.name}" to be a direct child of the floor "${this.node.name}", so its position is floor-local.`);
+        }
         this.arenaBounds = {
             left: -this.floor.width * this.floor.anchorX,
             right: this.floor.width * (1 - this.floor.anchorX),
@@ -50,7 +59,8 @@ export class CombatController extends Component implements CombatContext {
         const container = new Node('Projectiles');
         container.layer = this.node.layer;
         container.parent = this.node;
-        this.projectiles = new ProjectileSpawner(container);
+        const projectiles = new ProjectileSpawner(container);
+        this.projectiles = projectiles;
         const bounds = this.arenaBounds;
         const isHalted = (): boolean => this.isHalted;
         this.enemyProjectiles = { bounds, get halted() { return isHalted(); }, getTargets: () => {
@@ -70,6 +80,7 @@ export class CombatController extends Component implements CombatContext {
         };
         spawner.initialize(this);
         autoShoot.initialize(playerContext);
+        this.prewarm(spawner, projectiles);
     }
 
     get bounds(): Bounds {
@@ -90,7 +101,8 @@ export class CombatController extends Component implements CombatContext {
     getTarget(): CombatTarget | null {
         if (this.disposed || this.isHalted || !this.player || !isValid(this.player, true) || !this.player.activeInHierarchy
             || !this.playerHealth || this.playerHealth.isDead || !this.playerBody || !this.floor) return null;
-        const position = this.floor.convertToNodeSpaceAR(this.player.getWorldPosition(this.targetWorld), this.targetLocal);
+        // The player is a direct child of the floor, checked at start, so its local position is floor-local.
+        const { position } = this.player;
         return { position: { x: position.x, y: position.y }, radius: this.playerBody.radiusPixels, health: this.playerHealth };
     }
 
@@ -104,6 +116,16 @@ export class CombatController extends Component implements CombatContext {
     ): void {
         if (this.disposed || this.isHalted || !this.projectiles) return;
         this.projectiles.spawn(prefab, projectile, position, direction, targets);
+    }
+
+    // Creates the enemies, projectiles and effects of the coming fight now, while nothing is moving yet.
+    private prewarm(spawner: EnemySpawnController, projectiles: ProjectileSpawner): void {
+        const prewarmer: SpawnPrewarmer = {
+            projectile: prefab => projectiles.prewarm(prefab, PREWARMED_PROJECTILES_PER_PREFAB, prewarmer),
+            effect: (prefab, parent) => prewarmEffect(prefab, parent, PREWARMED_EFFECTS_PER_PREFAB),
+        };
+        spawner.prewarm(prewarmer);
+        if (this.player) prewarmSpawnsOf(this.player, prewarmer, this.node);
     }
 
     onDestroy(): void {

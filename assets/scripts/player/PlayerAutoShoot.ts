@@ -1,6 +1,7 @@
 import { _decorator, Component, Prefab } from 'cc';
 import type { PlayerCombatContext } from '../combat/CombatContext';
 import { HealthController } from '../combat/HealthController';
+import type { PrewarmsSpawns, SpawnPrewarmer } from '../combat/SpawnPrewarm';
 import { SingleShotPattern } from '../combat/shooting/SingleShotPattern';
 import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
 import type { AutoShootConfig } from '../config/GameplayConfig';
@@ -13,7 +14,7 @@ const { ccclass, property, requireComponent } = _decorator;
 /** Fires at living enemies in range. Movement and input stay in PlayerController. */
 @ccclass('PlayerAutoShoot')
 @requireComponent(HealthController)
-export class PlayerAutoShoot extends Component {
+export class PlayerAutoShoot extends Component implements PrewarmsSpawns {
     @property({ type: Prefab, tooltip: 'Projectile fired at each target; it can hit only enemies.' })
     projectilePrefab: Prefab | null = null;
 
@@ -44,6 +45,10 @@ export class PlayerAutoShoot extends Component {
     }
 
     onDisable(): void { this.model?.reset(); }
+
+    prewarmSpawns(prewarmer: SpawnPrewarmer): void {
+        if (this.projectilePrefab) prewarmer.projectile(this.projectilePrefab);
+    }
 
     // Runs after movement updates so aiming uses this frame's positions.
     lateUpdate(deltaSeconds: number): void {

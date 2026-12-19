@@ -1,5 +1,6 @@
-import { _decorator, Component, Prefab } from 'cc';
+import { _decorator, Component, Node, Prefab } from 'cc';
 import { HealthController } from '../../combat/HealthController';
+import type { PrewarmsSpawns, SpawnPrewarmer } from '../../combat/SpawnPrewarm';
 import { spawnEffect } from '../../fx/spawnEffect';
 
 const { ccclass, property, requireComponent } = _decorator;
@@ -10,7 +11,7 @@ const { ccclass, property, requireComponent } = _decorator;
  */
 @ccclass('PlayerDeathEffect')
 @requireComponent(HealthController)
-export class PlayerDeathEffect extends Component {
+export class PlayerDeathEffect extends Component implements PrewarmsSpawns {
     @property({ type: Prefab, tooltip: 'One-shot effect spawned where the player dies.' })
     effect: Prefab | null = null;
 
@@ -21,6 +22,11 @@ export class PlayerDeathEffect extends Component {
 
     onDestroy(): void {
         this.node.off(HealthController.DIED, this.onDied, this);
+    }
+
+    /** The effect plays in the player's parent. */
+    prewarmSpawns(prewarmer: SpawnPrewarmer, parent: Node): void {
+        if (this.effect) prewarmer.effect(this.effect, parent);
     }
 
     private onDied(): void {

@@ -21,6 +21,11 @@ export class EffectPool extends Component {
         return this.poolFor(prefab).spawn(this.node, effect => effect.setPosition(x, y, 0));
     }
 
+    /** Creates up to count idle effects of prefab here, ahead of their first spawn. */
+    prewarm(prefab: Prefab, count: number): void {
+        this.poolFor(prefab).prewarm(count);
+    }
+
     onDestroy(): void {
         for (const pool of this.pools.values()) pool.dispose();
         this.pools.clear();

@@ -65,6 +65,19 @@ export class PoolService {
         }
     }
 
+    /**
+     * Instantiates idle nodes until count are idle, never more than maxIdle, so the next spawns need not instantiate.
+     * The nodes stay detached, so none of their components load until spawned.
+     */
+    prewarm(count: number): void {
+        if (this.disposed) throw new Error('PoolService has been disposed.');
+        if (!Number.isSafeInteger(count) || count < 0) {
+            throw new RangeError(`Prewarm count must be a nonnegative integer; received ${count}.`);
+        }
+        const target = Math.min(count, this.maxIdle);
+        while (this.idle.length < target) this.idle.push(this.instantiate());
+    }
+
     recycle(node: Node): boolean {
         const entry = this.active.get(node);
         if (!entry) return false;
@@ -105,6 +118,10 @@ export class PoolService {
         for (let entry = this.idle.pop(); entry; entry = this.idle.pop()) {
             if (isValid(entry.node, true)) return entry;
         }
+        return this.instantiate();
+    }
+
+    private instantiate(): Entry {
         const node = instantiate(this.prefab);
         return { node, position: node.position.clone(), rotation: node.rotation.clone(), scale: node.scale.clone() };
     }

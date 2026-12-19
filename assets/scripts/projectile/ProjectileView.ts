@@ -1,5 +1,6 @@
 import { _decorator, Component, Node, Prefab } from 'cc';
 import type { Point } from '../combat/CombatGeometry';
+import type { PrewarmsSpawns, SpawnPrewarmer } from '../combat/SpawnPrewarm';
 import { spawnEffect } from '../fx/spawnEffect';
 import { ProjectileController } from './ProjectileController';
 import type { ProjectileFinish } from './ProjectileController';
@@ -17,7 +18,7 @@ const ART_FACING_DEGREES = 90;
  */
 @ccclass('ProjectileView')
 @requireComponent(ProjectileController)
-export class ProjectileView extends Component {
+export class ProjectileView extends Component implements PrewarmsSpawns {
     @property({ type: Node, tooltip: 'Child holding the sprites, turned to face the launch direction. Keeps the root, and so the hit radius, unrotated.' })
     art: Node | null = null;
 
@@ -34,6 +35,11 @@ export class ProjectileView extends Component {
 
     onDestroy(): void {
         this.node.off(ProjectileController.FINISHED, this.onFinished, this);
+    }
+
+    /** Both effects play in the projectile's container, its parent. */
+    prewarmSpawns(prewarmer: SpawnPrewarmer, container: Node): void {
+        for (const effect of [this.launchEffect, this.impactEffect]) if (effect) prewarmer.effect(effect, container);
     }
 
     // Runs on each launch of a reused projectile: the spawner has initialized and parented it before activating it,
