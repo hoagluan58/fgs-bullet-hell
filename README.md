@@ -146,6 +146,8 @@ To build from PowerShell, set `$creator` to the path to the Cocos Creator 3.7.4 
 
 Serve the generated `build/web-desktop` or `build/web-mobile` directory over HTTP.
 
+**Texture compression:** `Gameplay.pac` and `UI.pac` use the `atlas-astc-webp` preset (Project Settings → Texture Compression, stored in `settings/v2/packages/builder.json`). Web builds ship each atlas as WebP (quality 80) with the PNG as fallback. Android builds ship ASTC 4×4, then ETC2 RGBA, then PNG. At runtime the engine loads the first of these formats that the device supports. Sprites inside an atlas cannot use `repeat` wrap mode: the tiled floor and the sliced walls get their repetition from sprite geometry, so keep their textures at `clamp-to-edge`.
+
 ## Profiling
 
 `tools/perf` measures a desktop web export in headless Edge, using only Node 24 built-ins. `run.cjs` serves the export on `127.0.0.1:8765` and drives Edge through its debugging port `9228`. It then runs `scenario.js` in the page and records engine CPU time (`Director.tick`), render CPU time, GPU time and draw calls per frame. Stress cases replace natural play with a fixed number of stationary, invulnerable enemies, plus injected player shots and explosions.

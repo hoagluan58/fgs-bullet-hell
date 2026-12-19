@@ -23,7 +23,10 @@
     "removeTextureInBundle": true,
     "removeImageInBundle": true,
     "removeSpriteAtlasInBundle": true,
-    "compressSettings": {},
+    "compressSettings": {
+      "useCompressTexture": true,
+      "presetId": "fgsAstcWebpAtlasPreset"
+    },
     "textureSetting": {
       "wrapModeS": "clamp-to-edge",
       "wrapModeT": "clamp-to-edge",
