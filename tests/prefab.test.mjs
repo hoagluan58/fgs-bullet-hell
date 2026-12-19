@@ -248,7 +248,7 @@ test('game scene keeps its own UI apart from the world, with the match result sh
     const scene = readJson('../assets/scenes/game.scene');
     const canvas = nodeNamed(scene, 'Canvas');
     assert.deepEqual(canvas._children.map(ref => scene[ref.__id__]._name), ['Camera', 'World', 'UI']);
-    assert.deepEqual(nodeNamed(scene, 'UI')._children.map(ref => scene[ref.__id__]._name), ['HUD', 'TouchControls', 'MatchResult']);
+    assert.deepEqual(nodeNamed(scene, 'UI')._children.map(ref => scene[ref.__id__]._name), ['HUD', 'TouchControls', 'MatchResult', 'DebugButton']);
     const results = componentsOf(scene, nodeNamed(scene, 'MatchResult'));
     assert.deepEqual(results.map(component => component.__type__), [scriptType('ui/popups/MatchResultController')]);
     assert.equal(scene[results[0].match.__id__].__type__, scriptType('match/MatchController'));
@@ -280,6 +280,21 @@ test('game scene draws touch controls over the HUD: a stick on the left half and
     assert.equal(scene[button._parent.__id__], controls);
     assert.ok(componentsOf(scene, button).some(component => component.__type__ === 'cc.UITransform'),
         'touches land on the button through its UITransform');
+});
+
+test('game scene has a DEBUG button in the top-right corner that toggles the stats panel', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const button = nodeNamed(scene, 'DebugButton');
+    assert.equal(scene[button._parent.__id__], nodeNamed(scene, 'UI'));
+    const components = componentsOf(scene, button);
+    const of = type => components.filter(component => component.__type__ === type);
+    assert.equal(of(scriptType('ui/debug/DebugStatsButton')).filter(component => component._enabled).length, 1);
+    assert.equal(of('cc.UITransform').length, 1, 'touches and clicks land on the button through its UITransform');
+    const [widget] = of('cc.Widget');
+    const TOP = 1; const RIGHT = 32;
+    assert.equal(widget._alignFlags, TOP | RIGHT);
+    const [label] = of('cc.Label');
+    assert.equal(label._string, 'DEBUG');
 });
 
 const UI_3D_LAYER = 1 << 23;
@@ -453,7 +468,7 @@ const labelCacheModes = path => Object.fromEntries(readJson(path)
 
 test('HUD text that changes during play caches glyphs, and fixed HUD text caches as one image', () => {
     assert.deepEqual(labelCacheModes('../assets/scenes/game.scene'),
-        { '100 / 100': LABEL_CACHE.CHAR, DASH: LABEL_CACHE.BITMAP, '1:00': LABEL_CACHE.CHAR });
+        { '100 / 100': LABEL_CACHE.CHAR, DASH: LABEL_CACHE.BITMAP, '1:00': LABEL_CACHE.CHAR, DEBUG: LABEL_CACHE.BITMAP });
 });
 
 test('the sound bank resolves every gameplay cue without scene clip references', () => {
