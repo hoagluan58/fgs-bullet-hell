@@ -1,4 +1,4 @@
-import { Node, Prefab } from 'cc';
+import { isValid, Node, Prefab } from 'cc';
 import { PoolService } from '../../framework/services/pool/PoolService';
 import { CombatBody } from '../combat/CombatBody';
 import type { ProjectileContext } from '../combat/CombatContext';
@@ -50,7 +50,8 @@ export class ProjectileSpawner {
     dispose(): void {
         for (const pool of this.pools.values()) pool.dispose();
         this.pools.clear();
-        this.container.destroy();
+        // A scene unload destroys the container before its owner's teardown; destroying it again only logs a warning.
+        if (isValid(this.container, true)) this.container.destroy();
     }
 
     private poolFor(prefab: Prefab): PoolService {

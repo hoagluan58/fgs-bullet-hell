@@ -154,7 +154,8 @@ export class EnemySpawnController extends Component {
     onDestroy(): void {
         this.events.clear();
         for (const pool of this.pools) pool.dispose();
-        this.enemies?.destroy();
+        // A scene unload destroys this child before this component; destroying it again only logs a warning.
+        if (this.enemies && isValid(this.enemies, true)) this.enemies.destroy();
     }
 
     // Detaches the dead enemy at once, freeing its spawn slot and dropping it from the targets.

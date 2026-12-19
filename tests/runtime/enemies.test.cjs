@@ -2252,6 +2252,16 @@ test('scene teardown destroys idle projectiles and enemies and releases their pr
     assert.equal(enemyPrefab.refs, 0);
 });
 
+test('scene teardown does not destroy containers the unload already destroyed', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const containers = ['Enemies', 'Projectiles', 'PowerUps'].map(name => scene.floor.children.find(child => child.name === name));
+    for (const container of containers) container.destroyImmediate();
+    scene.combat.onDestroy(); scene.spawner.onDestroy(); scene.powerUps.onDestroy();
+    // The engine warns about each second destroy of the same node.
+    assert.deepEqual(containers.map(container => container.destroyCalls), [undefined, undefined, undefined]);
+});
+
 // Counts how often prefab is instantiated from now on.
 function counted(prefab) {
     const create = prefab.create;

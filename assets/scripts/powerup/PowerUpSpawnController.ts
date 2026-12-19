@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Prefab, UITransform } from 'cc';
+import { _decorator, Component, isValid, Node, Prefab, UITransform } from 'cc';
 import { PoolService } from '../../framework/services/pool/PoolService';
 import { CombatBody } from '../combat/CombatBody';
 import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
@@ -88,6 +88,7 @@ export class PowerUpSpawnController extends Component {
 
     onDestroy(): void {
         this.pool?.dispose();
-        this.pickups?.destroy();
+        // A scene unload destroys this child before this component; destroying it again only logs a warning.
+        if (this.pickups && isValid(this.pickups, true)) this.pickups.destroy();
     }
 }
