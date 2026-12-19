@@ -78,6 +78,16 @@ export class PlayerDash extends PlayerAbility {
         this.events.clear();
     }
 
+    /**
+     * Presses dash once from an on-screen control, as the key does: the next step dashes if it can, and otherwise
+     * drops the press. Ignored while disabled.
+     */
+    pressDash(): void {
+        // Released at once: a dash reads only the press, and a held control would block the next one.
+        this.controls?.press('dash');
+        this.controls?.release('dash');
+    }
+
     step(intent: MovementIntent, deltaSeconds: number): Point | null {
         if (!this.model || !this.controls) return null;
         // Taken every frame so a press made during a dash or cooldown is dropped rather than fired later.

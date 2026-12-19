@@ -248,10 +248,38 @@ test('game scene keeps its own UI apart from the world, with the match result sh
     const scene = readJson('../assets/scenes/game.scene');
     const canvas = nodeNamed(scene, 'Canvas');
     assert.deepEqual(canvas._children.map(ref => scene[ref.__id__]._name), ['Camera', 'World', 'UI']);
-    assert.deepEqual(nodeNamed(scene, 'UI')._children.map(ref => scene[ref.__id__]._name), ['HUD', 'MatchResult']);
+    assert.deepEqual(nodeNamed(scene, 'UI')._children.map(ref => scene[ref.__id__]._name), ['HUD', 'TouchControls', 'MatchResult']);
     const results = componentsOf(scene, nodeNamed(scene, 'MatchResult'));
     assert.deepEqual(results.map(component => component.__type__), [scriptType('ui/popups/MatchResultController')]);
     assert.equal(scene[results[0].match.__id__].__type__, scriptType('match/MatchController'));
+});
+
+test('game scene draws touch controls over the HUD: a stick on the left half and a dash button, wired to the player', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const controls = nodeNamed(scene, 'TouchControls');
+    const controllers = componentsOf(scene, controls)
+        .filter(component => component.__type__ === scriptType('ui/touch/TouchControlsController'));
+    assert.equal(controllers.length, 1);
+    const [controller] = controllers;
+    assert.equal(controller._enabled, true);
+    assert.equal(scene[controller.player.__id__], scenePlayer(scene));
+
+    const stick = scene[controller.stick.__id__];
+    assert.equal(stick.__type__, scriptType('ui/touch/TouchStick'));
+    const stickNode = scene[stick.node.__id__];
+    const base = scene[stick.base.__id__];
+    assert.deepEqual([stickNode, base].map(node => scene[node._parent.__id__]), [controls, stickNode]);
+    assert.equal(scene[scene[stick.knob.__id__]._parent.__id__], base);
+    assert.ok(stick.radiusPixels > 0 && stick.deadZonePixels >= 0 && stick.deadZonePixels < stick.radiusPixels);
+    const stickArea = componentsOf(scene, stickNode).find(component => component.__type__ === 'cc.Widget');
+    const STRETCH = 45;
+    assert.deepEqual([stickArea._alignFlags, stickArea._right, stickArea._isAbsRight], [STRETCH, 0.5, false],
+        'the stick takes the left half of the screen');
+
+    const button = scene[controller.dashButton.__id__];
+    assert.equal(scene[button._parent.__id__], controls);
+    assert.ok(componentsOf(scene, button).some(component => component.__type__ === 'cc.UITransform'),
+        'touches land on the button through its UITransform');
 });
 
 const UI_3D_LAYER = 1 << 23;

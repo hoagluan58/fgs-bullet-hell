@@ -36,6 +36,9 @@ export class GameAudioController extends Component {
 
     static playConfirm(): void { GameAudioController.current?.playConfirm(); }
 
+    /** For a control that handles touches itself: in Cocos, a touch a node handles never reaches the global listeners. */
+    static enableSound(): void { GameAudioController.current?.enableSound(); }
+
     private readonly assets = new AssetService();
     private readonly subscriptions: (() => void)[] = [];
     private audio: AudioService<AudioCue> | null = null;

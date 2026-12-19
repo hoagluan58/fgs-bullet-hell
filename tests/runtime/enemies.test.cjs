@@ -11,6 +11,7 @@ function vector(values) {
     return Object.defineProperty({ ...values }, 'clone', { value() { return vector(this); } });
 }
 class Node {
+    static EventType = { TOUCH_START: 'touch-start', TOUCH_MOVE: 'touch-move', TOUCH_END: 'touch-end', TOUCH_CANCEL: 'touch-cancel' };
     constructor(name = '') {
         this.name = name; this.components = []; this.children = []; this.events = new Map();
         this.position = vector({ x: 0, y: 0, z: 0 }); this._active = true; this.valid = true; this.layer = 0;
@@ -128,7 +129,16 @@ class AudioSource extends Component {
     destroy() { this.node.components.splice(this.node.components.indexOf(this), 1); }
 }
 const audioPlays = [];
-const sys = { isBrowser: true };
+// touchScreen is what hasFeature(INPUT_TOUCH) reports; a test that changes it restores it.
+const sys = {
+    isBrowser: true, touchScreen: true, Feature: { INPUT_TOUCH: 'INPUT_TOUCH' },
+    hasFeature(feature) { return feature === this.Feature.INPUT_TOUCH && this.touchScreen; },
+};
+class Vec2 { constructor(x = 0, y = 0) { this.x = x; this.y = y; } }
+class Vec3 {
+    constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
+    set(x, y, z) { Object.assign(this, { x, y, z }); return this; }
+}
 const Game = { EVENT_HIDE: 'hide', EVENT_SHOW: 'show' };
 const game = new Node('Game');
 // Global keyboard input; tests emit key events through it.
@@ -178,7 +188,7 @@ class JsonAsset {
 }
 const cc = {
     AudioClip, AudioSource, sys, Game, game,
-    Component, Node, UITransform, Prefab, JsonAsset, Asset: class {}, resources, assetManager: { getBundle: () => null }, Vec3: class {}, Color, Sprite, UIOpacity, Label, ProgressBar, Button, input, Input, KeyCode, Enum: values => values,
+    Component, Node, UITransform, Prefab, JsonAsset, Asset: class {}, resources, assetManager: { getBundle: () => null }, Vec2, Vec3, Color, Sprite, UIOpacity, Label, ProgressBar, Button, input, Input, KeyCode, Enum: values => values,
     director, error: (...args) => loggedErrors.push(args),
     isValid: node => node.valid,
     instantiate: prefab => prefab.create(),
@@ -2819,3 +2829,183 @@ test('destroying the config source disposes pending loads without configuring th
     for (const name of ['match', 'player', 'enemies']) assert.equal(resources.assets.get('config/' + name).refs, 0);
     assert.throws(() => scene.match.onLoad(), /has no gameplay config/);
 });
+
+const { TouchStick } = load('ui/touch/TouchStick.ts');
+const { TouchControlsController } = load('ui/touch/TouchControlsController.ts');
+// An engine touch, as delivered to the node it landed on. The stick sits at the world origin, so UI and local points match.
+const touchEvent = (id, x, y) => ({ getID: () => id, getUILocation: out => Object.assign(out, { x, y }) });
+const STICK_HOME = { x: 128, y: 128 };
+// A controlled player with the scene's touch controls, loaded and enabled parent first, as Cocos activation would.
+function touchScene(t, { touchScreen = true, scene = dashScene(t) } = {}) {
+    sys.touchScreen = touchScreen;
+    t.after(() => { sys.touchScreen = true; });
+    const controls = new Node('TouchControls');
+    const stickNode = new Node('Stick'); stickNode.parent = controls;
+    stickNode.addComponent(UITransform);
+    const base = new Node('Base'); base.parent = stickNode; base.setPosition(STICK_HOME.x, STICK_HOME.y);
+    const knob = new Node('Knob'); knob.parent = base;
+    const stick = stickNode.addComponent(TouchStick);
+    Object.assign(stick, { base, knob, radiusPixels: 64, deadZonePixels: 16 });
+    const dashButton = new Node('DashButton'); dashButton.parent = controls;
+    const touchControls = controls.addComponent(TouchControlsController);
+    Object.assign(touchControls, { player: scene.player, stick, dashButton });
+    touchControls.onLoad();
+    if (stickNode.active) stick.onLoad();
+    touchControls.onEnable();
+    if (stickNode.active) stick.onEnable();
+    t.after(() => { touchControls.onDisable(); if (stickNode.active) stick.onDisable(); });
+    const touch = (type, id, x, y) => stickNode.emit(type, touchEvent(id, x, y));
+    const tapDash = () => dashButton.emit(Node.EventType.TOUCH_START, touchEvent(9, 0, 0));
+    return { ...scene, stick, stickNode, base, knob, dashButton, touchControls, touch, tapDash };
+}
+const at = node => [node.position.x, node.position.y];
+
+test('dragging the touch stick walks the player that way, and lifting the thumb stops it', t => {
+    const scene = touchScene(t);
+    scene.touch(Node.EventType.TOUCH_START, 1, 200, 300);
+    assert.deepEqual(at(scene.base), [200, 300], 'the stick moves under the thumb');
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 230, 330);
+    assert.deepEqual(at(scene.knob), [30, 30]);
+    scene.controller.update(0.5);
+    near(scene.player.position.x, 120 / Math.SQRT2);
+    near(scene.player.position.y, 120 / Math.SQRT2);
+    scene.touch(Node.EventType.TOUCH_END, 1, 230, 330);
+    assert.deepEqual([at(scene.base), at(scene.knob)], [[STICK_HOME.x, STICK_HOME.y], [0, 0]]);
+    const stoppedX = scene.player.position.x;
+    scene.controller.update(0.5);
+    assert.equal(scene.player.position.x, stoppedX);
+});
+
+test('the stick walks nowhere inside its dead zone and stops the knob at its radius', t => {
+    const scene = touchScene(t);
+    scene.touch(Node.EventType.TOUCH_START, 1, 200, 200);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 210, 200);
+    scene.controller.update(0.5);
+    assert.deepEqual(at(scene.player), [0, 0]);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 200, 0);
+    assert.deepEqual(at(scene.knob), [0, -64]);
+    scene.controller.update(0.5);
+    assert.deepEqual(at(scene.player), [0, -120]);
+});
+
+test('the stick and the movement keys add up as held keys do', t => {
+    const scene = touchScene(t);
+    scene.touch(Node.EventType.TOUCH_START, 1, 200, 200);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 200, 240);
+    holdKey(KeyCode.KEY_D);
+    scene.controller.update(0.5);
+    near(scene.player.position.x, 120 / Math.SQRT2);
+    near(scene.player.position.y, 120 / Math.SQRT2);
+    holdKey(KeyCode.KEY_S);
+    scene.controller.update(0.5);
+    near(scene.player.position.x, 120 / Math.SQRT2 + 120);
+    releaseKey(KeyCode.KEY_D); releaseKey(KeyCode.KEY_S);
+});
+
+test('the stick follows its first finger: another finger neither moves it nor lets go of it', t => {
+    const scene = touchScene(t);
+    scene.touch(Node.EventType.TOUCH_START, 1, 200, 200);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 240, 200);
+    scene.touch(Node.EventType.TOUCH_START, 2, 100, 100);
+    scene.touch(Node.EventType.TOUCH_MOVE, 2, 60, 100);
+    scene.touch(Node.EventType.TOUCH_END, 2, 60, 100);
+    assert.deepEqual(at(scene.base), [200, 200]);
+    scene.controller.update(0.5);
+    assert.deepEqual(at(scene.player), [120, 0]);
+});
+
+test('a cancelled touch lets go of the stick', t => {
+    const scene = touchScene(t);
+    scene.touch(Node.EventType.TOUCH_START, 1, 200, 200);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 160, 200);
+    scene.touch(Node.EventType.TOUCH_CANCEL, 1, 160, 200);
+    scene.controller.update(0.5);
+    assert.deepEqual(at(scene.player), [0, 0]);
+    assert.deepEqual(at(scene.base), [STICK_HOME.x, STICK_HOME.y]);
+});
+
+test('the dash button dashes where the stick points, and dashes again once the cooldown ends', t => {
+    const scene = touchScene(t);
+    scene.touch(Node.EventType.TOUCH_START, 1, 200, 200);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 240, 200);
+    scene.tapDash();
+    scene.controller.update(0.15);
+    assert.equal(scene.player.position.x, 144);
+    scene.tapDash();
+    scene.controller.update(0.1);
+    assert.equal(scene.player.position.x, 168, 'a tap during the cooldown is dropped');
+    scene.controller.update(0.9);
+    scene.tapDash();
+    scene.controller.update(0.05);
+    assert.equal(scene.health.isInvulnerable, true, "the cooldown is over, so this tap dashes");
+});
+
+test('without a touch screen the touch controls are hidden and do nothing', t => {
+    const scene = touchScene(t, { touchScreen: false });
+    assert.equal(scene.stickNode.active, false);
+    assert.equal(scene.dashButton.active, false);
+    holdKey(KeyCode.KEY_D);
+    scene.tapDash();
+    scene.controller.update(0.1);
+    releaseKey(KeyCode.KEY_D);
+    assert.equal(scene.player.position.x, 24, 'walking only');
+});
+
+test('disabling the touch controls lets go of the stick direction', t => {
+    const scene = touchScene(t);
+    scene.touch(Node.EventType.TOUCH_START, 1, 200, 200);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 240, 200);
+    scene.touchControls.onDisable();
+    scene.controller.update(0.5);
+    assert.deepEqual(at(scene.player), [0, 0]);
+    scene.tapDash();
+    scene.controller.update(0.15);
+    assert.equal(scene.health.isInvulnerable, false, 'the dash button no longer dashes');
+});
+
+test('a disabled player ignores the stick until it is enabled and steered again', t => {
+    const scene = touchScene(t);
+    scene.controller.onDisable();
+    scene.touch(Node.EventType.TOUCH_START, 1, 200, 200);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 240, 200);
+    scene.controller.onEnable();
+    scene.controller.update(0.5);
+    assert.deepEqual(at(scene.player), [0, 0]);
+    scene.touch(Node.EventType.TOUCH_MOVE, 1, 200, 240);
+    scene.controller.update(0.5);
+    assert.deepEqual(at(scene.player), [0, 120]);
+});
+
+test('the touch stick rejects a missing knob and a dead zone as large as its radius', () => {
+    const build = (settings, withKnob = true) => {
+        const node = new Node('Stick'); node.addComponent(UITransform);
+        const base = new Node('Base'); base.parent = node;
+        const knob = new Node('Knob'); if (withKnob) knob.parent = base;
+        const stick = node.addComponent(TouchStick);
+        Object.assign(stick, { base, knob, radiusPixels: 64, deadZonePixels: 16, ...settings });
+        return () => stick.onLoad();
+    };
+    assert.doesNotThrow(build({}));
+    assert.throws(build({}, false), /base child with a knob child/);
+    assert.throws(build({ deadZonePixels: 64 }), /dead zone 64/);
+    assert.throws(build({ radiusPixels: 0, deadZonePixels: 0 }), /radius 0/);
+});
+
+test('the touch controls need the player\'s controller and dash, a stick and a dash button', () => {
+    const controls = new Node('TouchControls').addComponent(TouchControlsController);
+    controls.player = new Node('Player');
+    assert.throws(() => controls.onLoad(), /needs a stick, a dash button and a player with PlayerController and PlayerDash/);
+});
+
+for (const control of ['stick', 'dash button']) {
+    test(`lifting a finger off the ${control} activates browser audio, though the control keeps the touch from global input`, async t => {
+        const scene = touchScene(t, { scene: await audioScene(t, { unlock: false }) });
+        const node = control === 'stick' ? scene.stickNode : scene.dashButton;
+        node.emit(Node.EventType.TOUCH_START, touchEvent(1, 200, 200));
+        GameAudioController.play('dash');
+        assert.deepEqual(playedCues(), [], 'a touch start is not a browser activation');
+        node.emit(Node.EventType.TOUCH_END, touchEvent(1, 200, 200));
+        GameAudioController.play('dash');
+        assert.deepEqual(playedCues(), ['dash']);
+    });
+}

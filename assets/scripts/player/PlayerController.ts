@@ -7,6 +7,7 @@ import type { PlayerConfig } from '../config/GameplayConfig';
 import { PlayerAbility } from './abilities/PlayerAbility';
 import type { MovementIntent } from './abilities/PlayerAbility';
 import { PlayerModel } from './PlayerModel';
+import type { MovementAxis } from './PlayerModel';
 import { PlayerView } from './PlayerView';
 
 const { ccclass, requireComponent } = _decorator;
@@ -86,6 +87,17 @@ export class PlayerController extends Component {
         this.unsubscribeDied?.();
     }
 
+    /**
+     * Holds a walking direction from an on-screen control until the next call; steer(0, 0) lets go. Held keys still
+     * count, so a key and the control pointing opposite ways cancel out, as opposite keys do. Ignored while disabled.
+     */
+    steer(horizontal: MovementAxis, vertical: MovementAxis): void {
+        this.holdControl('left', horizontal < 0);
+        this.holdControl('right', horizontal > 0);
+        this.holdControl('down', vertical < 0);
+        this.holdControl('up', vertical > 0);
+    }
+
     // Runs before contact damage and projectiles apply damage in lateUpdate, so an ability started this frame protects this frame.
     update(deltaSeconds: number): void {
         if (!this.model || !this.view || this.health?.isDead) return;
@@ -108,6 +120,11 @@ export class PlayerController extends Component {
             if (!offset) offset = abilityOffset;
         }
         return offset;
+    }
+
+    private holdControl(action: MovementAction, held: boolean): void {
+        if (held) this.controls.press(action);
+        else this.controls.release(action);
     }
 
     private cancelAbilities(): void {
