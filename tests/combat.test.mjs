@@ -149,6 +149,36 @@ test('bullets copy and normalize launch direction and travel straight', () => {
     assert.deepEqual(projectile.position, { x: 50, y: 0 });
 });
 
+test('a reported bullet position is a snapshot that later steps do not change', () => {
+    const projectile = bullet();
+    projectile.step(0.1, []);
+    const earlier = projectile.position;
+    projectile.step(0.1, []);
+    assert.deepEqual(earlier, { x: 10, y: 0 });
+    near(projectile.position.x, 20);
+    earlier.x = 999;
+    near(projectile.position.x, 20);
+});
+
+test('a bullet reports its coordinates individually, matching its position', () => {
+    const projectile = bullet({ x: -80, y: 0 }, { x: 3, y: 4 });
+    assert.deepEqual({ x: projectile.x, y: projectile.y }, { x: -80, y: 0 });
+    projectile.step(0.5, []);
+    near(projectile.x, -50);
+    near(projectile.y, 40);
+    assert.deepEqual({ x: projectile.x, y: projectile.y }, projectile.position);
+});
+
+test('steps without a hit share frozen results that callers cannot change', () => {
+    const projectile = bullet();
+    const flying = projectile.step(0.1, []);
+    assert.ok(Object.isFrozen(flying));
+    assert.equal(projectile.step(0.1, []), flying);
+    const done = bullet(origin, { x: 1, y: 0 }, 0.1).step(1, []);
+    assert.ok(Object.isFrozen(done));
+    assert.deepEqual(done, { hitIndex: null, finished: true });
+});
+
 test('fast bullets hit a crossed target once and cannot damage again', () => {
     const projectile = bullet({ x: -80, y: 0 });
     const target = { position: origin, radius: 24 };

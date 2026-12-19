@@ -53,15 +53,16 @@ export class ProjectileController extends Component {
 
     lateUpdate(deltaSeconds: number): void {
         // A halted projectile stays where it is and hits nothing.
-        if (!this.model || !this.context || this.context.halted) return;
+        const { model } = this;
+        if (!model || !this.context || this.context.halted) return;
         // Damage the exact candidate the model hit; querying again could return a different list.
         const targets = this.context.getTargets();
-        const result = this.model.step(deltaSeconds, targets);
-        const position = this.model.position;
-        this.node.setPosition(position.x, position.y, this.node.position.z);
+        const result = model.step(deltaSeconds, targets);
+        this.node.setPosition(model.x, model.y, this.node.position.z);
         if (result.hitIndex !== null) targets[result.hitIndex].health.takeDamage(this.damage);
         if (result.finished) {
-            const finish: ProjectileFinish = { position, hit: result.hitIndex !== null };
+            // Copied once per flight, for listeners that keep it; per-frame movement above reads coordinates instead.
+            const finish: ProjectileFinish = { position: model.position, hit: result.hitIndex !== null };
             this.events.emit(ProjectileController.FINISHED, finish);
             const release = this.release;
             this.model = null;
