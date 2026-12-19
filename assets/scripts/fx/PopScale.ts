@@ -12,6 +12,8 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('PopScale')
 @requireComponent(HealthController)
 export class PopScale extends Component {
+    private unsubscribeDamaged: (() => void) | null = null;
+
     @property({ type: Node, tooltip: 'Art child to scale. Never the actor root, which must stay unscaled.' })
     target: Node | null = null;
 
@@ -28,7 +30,7 @@ export class PopScale extends Component {
 
     onLoad(): void {
         if (!this.target) throw new Error(`PopScale on "${this.node.name}" requires its target child.`);
-        this.node.on(HealthController.DAMAGED, this.onDamaged, this);
+        this.unsubscribeDamaged = this.getComponent(HealthController)?.events.on(HealthController.DAMAGED, () => this.onDamaged()) ?? null;
     }
 
     // Pops in again each time the actor appears, including when a pooled actor is reused.
@@ -38,7 +40,7 @@ export class PopScale extends Component {
     }
 
     onDestroy(): void {
-        this.node.off(HealthController.DAMAGED, this.onDamaged, this);
+        this.unsubscribeDamaged?.();
     }
 
     // Keeps running after the match ends, so a swell from the final hit still settles.

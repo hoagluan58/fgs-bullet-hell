@@ -12,6 +12,8 @@ const { ccclass, requireComponent } = _decorator;
 @ccclass('EnemyController')
 @requireComponent(HealthController)
 export class EnemyController extends Component {
+    private unsubscribeDied: (() => void) | null = null;
+
     private context: CombatContext | null = null;
     private enemyConfig: EnemyConfig | null = null;
     private release: (() => void) | null = null;
@@ -49,7 +51,7 @@ export class EnemyController extends Component {
         const health = this.getComponent(HealthController);
         if (!health) throw new Error('Enemy requires HealthController on its prefab root.');
         this.health = health;
-        this.node.on(HealthController.DIED, this.onDied, this);
+        this.unsubscribeDied = this.health.events.on(HealthController.DIED, () => this.onDied());
     }
 
     // Each life starts at full health.
@@ -66,7 +68,7 @@ export class EnemyController extends Component {
     }
 
     onDestroy(): void {
-        this.node.off(HealthController.DIED, this.onDied, this);
+        this.unsubscribeDied?.();
     }
 
     // The spawner detaches the enemy at once, which frees its spawn slot immediately.

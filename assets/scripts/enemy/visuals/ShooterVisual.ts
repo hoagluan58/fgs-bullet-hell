@@ -17,6 +17,8 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('ShooterVisual')
 @requireComponent([EnemyController, SingleShotAttack])
 export class ShooterVisual extends Component {
+    private unsubscribeFired: (() => void) | null = null;
+
     @property({ type: Node, tooltip: 'Art child turned toward the player. Its art must point along +x.' })
     art: Node | null = null;
 
@@ -65,7 +67,7 @@ export class ShooterVisual extends Component {
         this.restX = this.body.position.x;
         this.restY = this.body.position.y;
         this.restingAngle = this.art.angle;
-        this.node.on(SingleShotAttack.FIRED, this.onFired, this);
+        this.unsubscribeFired = this.getComponent(SingleShotAttack)?.events.on(SingleShotAttack.FIRED, payload => this.onFired(payload)) ?? null;
     }
 
     // Each life starts at rest, as authored, as a pooled shooter keeps its last aim, glow, flash and kick.
@@ -80,7 +82,7 @@ export class ShooterVisual extends Component {
     }
 
     onDestroy(): void {
-        this.node.off(SingleShotAttack.FIRED, this.onFired, this);
+        this.unsubscribeFired?.();
     }
 
     // After the attack has updated this frame, so the charge and any shot are current.

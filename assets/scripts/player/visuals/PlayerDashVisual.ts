@@ -17,6 +17,9 @@ const MAX_OPACITY = 255;
 @ccclass('PlayerDashVisual')
 @requireComponent([SpriteTint, PlayerDash, UITransform])
 export class PlayerDashVisual extends Component implements PrewarmsSpawns {
+    private unsubscribeDashStarted: (() => void) | null = null;
+    private unsubscribeDashEnded: (() => void) | null = null;
+
     @property({ range: [0, MAX_OPACITY, 1], slide: true, tooltip: 'Sprite alpha (0–255) while dashing, showing the invulnerable window.' })
     dashOpacity = 128;
 
@@ -53,13 +56,13 @@ export class PlayerDashVisual extends Component implements PrewarmsSpawns {
         }
         this.trail = new TrailTimer(this.afterimageIntervalSeconds);
         this.shield.active = false;
-        this.node.on(PlayerDash.STARTED, this.onDashStarted, this);
-        this.node.on(PlayerDash.ENDED, this.onDashEnded, this);
+        this.unsubscribeDashStarted = this.getComponent(PlayerDash)?.events.on(PlayerDash.STARTED, () => this.onDashStarted()) ?? null;
+        this.unsubscribeDashEnded = this.getComponent(PlayerDash)?.events.on(PlayerDash.ENDED, () => this.onDashEnded()) ?? null;
     }
 
     onDestroy(): void {
-        this.node.off(PlayerDash.STARTED, this.onDashStarted, this);
-        this.node.off(PlayerDash.ENDED, this.onDashEnded, this);
+        this.unsubscribeDashStarted?.();
+        this.unsubscribeDashEnded?.();
     }
 
     /** Both effects play in the player's parent. */

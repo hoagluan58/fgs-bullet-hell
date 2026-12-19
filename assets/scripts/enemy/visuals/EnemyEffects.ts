@@ -14,6 +14,8 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('EnemyEffects')
 @requireComponent(HealthController)
 export class EnemyEffects extends Component implements PrewarmsSpawns {
+    private unsubscribeDamaged: (() => void) | null = null;
+
     @property({ type: Prefab, tooltip: 'Optional one-shot effect spawned where the enemy appears.' })
     arrivalEffect: Prefab | null = null;
 
@@ -22,11 +24,11 @@ export class EnemyEffects extends Component implements PrewarmsSpawns {
 
     onLoad(): void {
         if (!this.deathEffect) throw new Error(`EnemyEffects on "${this.node.name}" requires its death effect prefab.`);
-        this.node.on(HealthController.DAMAGED, this.onDamaged, this);
+        this.unsubscribeDamaged = this.getComponent(HealthController)?.events.on(HealthController.DAMAGED, payload => this.onDamaged(payload)) ?? null;
     }
 
     onDestroy(): void {
-        this.node.off(HealthController.DAMAGED, this.onDamaged, this);
+        this.unsubscribeDamaged?.();
     }
 
     /** Both effects play in the floor, the parent of the spawner's container. */

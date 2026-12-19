@@ -12,16 +12,18 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('PlayerDeathEffect')
 @requireComponent(HealthController)
 export class PlayerDeathEffect extends Component implements PrewarmsSpawns {
+    private unsubscribeDied: (() => void) | null = null;
+
     @property({ type: Prefab, tooltip: 'One-shot effect spawned where the player dies.' })
     effect: Prefab | null = null;
 
     onLoad(): void {
         if (!this.effect) throw new Error('PlayerDeathEffect requires its effect prefab.');
-        this.node.on(HealthController.DIED, this.onDied, this);
+        this.unsubscribeDied = this.getComponent(HealthController)?.events.on(HealthController.DIED, () => this.onDied()) ?? null;
     }
 
     onDestroy(): void {
-        this.node.off(HealthController.DIED, this.onDied, this);
+        this.unsubscribeDied?.();
     }
 
     /** The effect plays in the player's parent. */

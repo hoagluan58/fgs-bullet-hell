@@ -1,4 +1,5 @@
 import { _decorator, Enum, KeyCode } from 'cc';
+import { EventService } from '../../../framework/services/event/EventService';
 import { InputService } from '../../../framework/services/input/InputService';
 import { CombatBody } from '../../combat/CombatBody';
 import type { Point } from '../../combat/CombatGeometry';
@@ -17,16 +18,22 @@ const DASH_EFFECT_SOURCE = 'dash';
 /**
  * A short, fast burst of movement. While dashing the player takes no damage and enemy bullets fly
  * through; enemies keep targeting it. Timing and direction rules live in PlayerDashModel. It knows nothing
- * of how a dash looks: visuals listen for STARTED and ENDED on the player node.
+ * of how a dash looks: visuals listen for STARTED and ENDED through this component.
  */
 @ccclass('PlayerDash')
 @requireComponent([HealthController, CombatBody])
 export class PlayerDash extends PlayerAbility {
-    /** Emitted on the player node when a dash starts. No arguments. */
+    /** Emitted by this component when a dash starts. No arguments. */
     static readonly STARTED = 'dash-started';
 
-    /** Emitted on the player node when a dash ends or is cancelled, always after STARTED. No arguments. */
+    /** Emitted by this component when a dash ends or is cancelled, always after STARTED. No arguments. */
     static readonly ENDED = 'dash-ended';
+
+    /** Typed events local to this component. Subscriptions survive pooled reuse; unsubscribe on teardown. */
+    readonly events = new EventService<{
+        [PlayerDash.STARTED]: void;
+        [PlayerDash.ENDED]: void;
+    }>();
 
     @property({ type: Enum(KeyCode), tooltip: 'Key that starts a dash.' })
     key = KeyCode.SPACE;
@@ -68,13 +75,17 @@ export class PlayerDash extends PlayerAbility {
     onDestroy(): void {
         this.controls?.stop();
         this.cancel();
+        this.events.clear();
     }
 
     step(intent: MovementIntent, deltaSeconds: number): Point | null {
         if (!this.model || !this.controls) return null;
         // Taken every frame so a press made during a dash or cooldown is dropped rather than fired later.
         const dashPressed = this.controls.takePress('dash');
+        const wasDashing = this.model.isDashing;
         const offset = this.model.update({ ...intent, dashPressed }, deltaSeconds);
+        // A long frame can consume the entire accepted dash. Feedback must still see its start and end.
+        if (offset && !wasDashing) this.applyEffects(true);
         this.applyEffects(this.model.isDashing);
         return offset;
     }
@@ -93,6 +104,6 @@ export class PlayerDash extends PlayerAbility {
         this.body?.setIntangible(DASH_EFFECT_SOURCE, active);
         if (active === this.effectsActive) return;
         this.effectsActive = active;
-        this.node.emit(active ? PlayerDash.STARTED : PlayerDash.ENDED);
+        this.events.emit(active ? PlayerDash.STARTED : PlayerDash.ENDED, undefined);
     }
 }

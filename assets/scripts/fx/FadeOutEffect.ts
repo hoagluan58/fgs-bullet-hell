@@ -1,4 +1,5 @@
-import { _decorator, Component, UIOpacity } from 'cc';
+import { _decorator, Component, Node, UIOpacity } from 'cc';
+import { EventService } from '../../framework/services/event/EventService';
 import { easeOutQuad, FadeOutModel } from './FadeOutModel';
 
 const { ccclass, property, requireComponent } = _decorator;
@@ -14,8 +15,13 @@ const MAX_OPACITY = 255;
 @ccclass('FadeOutEffect')
 @requireComponent(UIOpacity)
 export class FadeOutEffect extends Component {
-    /** Emitted on this node, with the node, when the effect has faded out. */
+    /** Emitted by this component, with the node, when the effect has faded out. */
     static readonly FINISHED = 'fade-out-finished';
+
+    /** Typed events local to this component. Subscriptions survive pooled reuse; unsubscribe on teardown. */
+    readonly events = new EventService<{
+        [FadeOutEffect.FINISHED]: Node;
+    }>();
 
     @property({ min: 0.01, tooltip: 'Seconds from spawn until the effect has faded out and removes itself.' })
     durationSeconds = 0.25;
@@ -55,7 +61,7 @@ export class FadeOutEffect extends Component {
         this.render(this.model, this.opacity);
         if (!this.model.finished) return;
         this.model = null;
-        this.node.emit(FadeOutEffect.FINISHED, this.node);
+        this.events.emit(FadeOutEffect.FINISHED, this.node);
         // A pool deactivates the node it takes back; nothing took this one.
         if (this.node.active) this.node.destroy();
     }
@@ -64,5 +70,9 @@ export class FadeOutEffect extends Component {
         const scale = this.startScale + (this.endScale - this.startScale) * easeOutQuad(model.progress);
         this.node.setScale(scale, scale, 1);
         opacity.opacity = Math.round(this.startOpacity * (1 - model.progress));
+    }
+
+    onDestroy(): void {
+        this.events.clear();
     }
 }

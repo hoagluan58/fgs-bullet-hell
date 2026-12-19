@@ -19,6 +19,8 @@ const ART_FACING_DEGREES = 90;
 @ccclass('ProjectileView')
 @requireComponent(ProjectileController)
 export class ProjectileView extends Component implements PrewarmsSpawns {
+    private unsubscribeFinished: (() => void) | null = null;
+
     @property({ type: Node, tooltip: 'Child holding the sprites, turned to face the launch direction. Keeps the root, and so the hit radius, unrotated.' })
     art: Node | null = null;
 
@@ -30,11 +32,11 @@ export class ProjectileView extends Component implements PrewarmsSpawns {
 
     onLoad(): void {
         if (!this.art) throw new Error(`ProjectileView on "${this.node.name}" requires its art child.`);
-        this.node.on(ProjectileController.FINISHED, this.onFinished, this);
+        this.unsubscribeFinished = this.getComponent(ProjectileController)?.events.on(ProjectileController.FINISHED, payload => this.onFinished(payload)) ?? null;
     }
 
     onDestroy(): void {
-        this.node.off(ProjectileController.FINISHED, this.onFinished, this);
+        this.unsubscribeFinished?.();
     }
 
     /** Both effects play in the projectile's container, its parent. */

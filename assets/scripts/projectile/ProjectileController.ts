@@ -1,4 +1,5 @@
 import { _decorator, Component } from 'cc';
+import { EventService } from '../../framework/services/event/EventService';
 import { CombatBody } from '../combat/CombatBody';
 import type { ProjectileContext } from '../combat/CombatContext';
 import type { Point } from '../combat/CombatGeometry';
@@ -17,8 +18,13 @@ export interface ProjectileFinish {
 @ccclass('ProjectileController')
 @requireComponent(CombatBody)
 export class ProjectileController extends Component {
-    /** Emitted once per flight on this node with a ProjectileFinish, while it is still in its container, before release. */
+    /** Emitted once per flight with a ProjectileFinish, while it is still in its container, before release. */
     static readonly FINISHED = 'projectile-finished';
+
+    /** Typed events local to this component. Subscriptions survive pooled reuse; unsubscribe on teardown. */
+    readonly events = new EventService<{
+        [ProjectileController.FINISHED]: ProjectileFinish;
+    }>();
 
     private damage = 0;
     private model: ProjectileModel | null = null;
@@ -56,12 +62,16 @@ export class ProjectileController extends Component {
         if (result.hitIndex !== null) targets[result.hitIndex].health.takeDamage(this.damage);
         if (result.finished) {
             const finish: ProjectileFinish = { position, hit: result.hitIndex !== null };
-            this.node.emit(ProjectileController.FINISHED, finish);
+            this.events.emit(ProjectileController.FINISHED, finish);
             const release = this.release;
             this.model = null;
             this.context = null;
             this.release = null;
             release?.();
         }
+    }
+
+    onDestroy(): void {
+        this.events.clear();
     }
 }

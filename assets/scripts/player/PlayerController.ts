@@ -20,6 +20,8 @@ const ANY_PLAYER_ABILITY = PlayerAbility as unknown as new () => PlayerAbility;
 @ccclass('PlayerController')
 @requireComponent([PlayerView, UITransform, HealthController])
 export class PlayerController extends Component {
+    private unsubscribeDied: (() => void) | null = null;
+
     private readonly controls = new InputService<MovementAction>({
         left: [KeyCode.KEY_A], right: [KeyCode.KEY_D],
         up: [KeyCode.KEY_W], down: [KeyCode.KEY_S],
@@ -61,7 +63,7 @@ export class PlayerController extends Component {
         this.view.render(this.model.x, this.model.y);
         this.health.initialize(maxHealth);
         this.abilities = this.node.getComponents(ANY_PLAYER_ABILITY);
-        this.node.on(HealthController.DIED, this.onDied, this);
+        this.unsubscribeDied = this.health.events.on(HealthController.DIED, () => this.onDied());
     }
 
     onEnable(): void {
@@ -81,7 +83,7 @@ export class PlayerController extends Component {
     onDestroy(): void {
         this.controls.stop();
         this.cancelAbilities();
-        this.node.off(HealthController.DIED, this.onDied, this);
+        this.unsubscribeDied?.();
     }
 
     // Runs before contact damage and projectiles apply damage in lateUpdate, so an ability started this frame protects this frame.

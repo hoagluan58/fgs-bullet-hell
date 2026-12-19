@@ -1,0 +1,12 @@
+{
+  "gameplayMusic": "music/arena",
+  "confirm": "sfx/confirm",
+  "dash": "sfx/dash",
+  "defeated": "sfx/defeated",
+  "enemyDestroyed": "sfx/enemyDestroyed",
+  "enemyHurt": "sfx/enemyHurt",
+  "enemyShot": "sfx/enemyShot",
+  "playerHurt": "sfx/playerHurt",
+  "playerShot": "sfx/playerShot",
+  "survived": "sfx/survived"
+}

@@ -6,14 +6,23 @@ const { ccclass, property } = _decorator;
 /** What the player chose on an end-of-match popup. */
 export type MatchResultChoice = 'restart';
 
+export interface MatchResultData {
+    readonly onConfirm: () => void;
+}
+
 /**
  * View for an end-of-match popup. Its title and message are set in each prefab; it closes with 'restart' when the
  * Restart button is clicked, and knows nothing about the match.
  */
 @ccclass('MatchResultPopup')
-export class MatchResultPopup extends UIView<void, MatchResultChoice> {
+export class MatchResultPopup extends UIView<MatchResultData | undefined, MatchResultChoice> {
     @property(Button)
     restartButton: Button | null = null;
+
+    private onConfirm: (() => void) | null = null;
+
+    onOpen(data?: MatchResultData): void { this.onConfirm = data?.onConfirm ?? null; }
+    onClose(): void { this.onConfirm = null; }
 
     // The match is over and frozen behind the popup, so Back has nothing to return to.
     get closesOnBack(): boolean { return false; }
@@ -30,6 +39,7 @@ export class MatchResultPopup extends UIView<void, MatchResultChoice> {
     }
 
     private onRestartClicked(): void {
+        this.onConfirm?.();
         this.close('restart');
     }
 }

@@ -111,6 +111,26 @@ class UIOpacity extends Component { opacity = 255; }
 class Label extends Component { string = ''; }
 class ProgressBar extends Component { progress = 0; }
 class Button extends Component { static EventType = { CLICK: 'click' }; }
+class AudioClip {
+    constructor(name) { this.name = name; this.refs = 0; this.acquired = 0; }
+    addRef() { this.refs++; this.acquired++; }
+    decRef() { this.refs--; }
+}
+class AudioSource extends Component {
+    static EventType = { STARTED: "started" };
+    pause() { this.state = AudioSource.AudioState.PAUSED; }
+    static AudioState = { PAUSED: 3, INITIALIZING: 0, PLAYING: 1, STOPPED: 2 };
+    state = AudioSource.AudioState.STOPPED;
+    clip = null;
+    volume = 1;
+    play() { this.state = AudioSource.AudioState.PLAYING; this.node.emit(AudioSource.EventType.STARTED, this); if (!this.loop) audioPlays.push({ clip: this.clip.name, volume: this.volume, source: this }); }
+    stop() { this.state = AudioSource.AudioState.STOPPED; }
+    destroy() { this.node.components.splice(this.node.components.indexOf(this), 1); }
+}
+const audioPlays = [];
+const sys = { isBrowser: true };
+const Game = { EVENT_HIDE: 'hide', EVENT_SHOW: 'show' };
+const game = new Node('Game');
 // Global keyboard input; tests emit key events through it.
 const input = {
     listeners: [],
@@ -120,7 +140,7 @@ const input = {
     },
     emit(type, keyCode) { for (const l of [...this.listeners]) if (l.type === type) l.callback.call(l.target, { keyCode }); },
 };
-const Input = { EventType: { KEY_DOWN: 'keydown', KEY_UP: 'keyup' } };
+const Input = { EventType: { KEY_DOWN: 'keydown', KEY_UP: 'keyup', MOUSE_UP: 'mouse-up', TOUCH_END: 'touch-end' } };
 const KeyCode = { MOBILE_BACK: 6, ESCAPE: 27, KEY_A: 65, KEY_D: 68, KEY_E: 69, KEY_S: 83, KEY_W: 87, SPACE: 32 };
 // Records scene loads; a test finishes a load by calling its onLaunched callback.
 const director = {
@@ -151,8 +171,13 @@ const resources = {
         }
     },
 };
-class JsonAsset { name = ''; json = null; }
+class JsonAsset {
+    name = ''; json = null; refs = 0; acquired = 0;
+    addRef() { this.refs++; this.acquired++; return this; }
+    decRef() { this.refs--; return this; }
+}
 const cc = {
+    AudioClip, AudioSource, sys, Game, game,
     Component, Node, UITransform, Prefab, JsonAsset, Asset: class {}, resources, assetManager: { getBundle: () => null }, Vec3: class {}, Color, Sprite, UIOpacity, Label, ProgressBar, Button, input, Input, KeyCode, Enum: values => values,
     director, error: (...args) => loggedErrors.push(args),
     isValid: node => node.valid,
@@ -205,7 +230,7 @@ const { FadeOutEffect } = load('fx/FadeOutEffect.ts');
 const { spawnEffect } = load('fx/spawnEffect.ts');
 const { PoolService } = load('../framework/services/pool/PoolService.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
-// Gameplay config values these tests were written against. They match the shipped files in assets/config, except
+// Gameplay config values these tests were written against. They match the shipped files in assets/resources/config, except
 // spawning, whose interval and limit each test sets for itself.
 const PROJECTILE = Object.freeze({ speedPixelsPerSecond: 240, damage: 10, lifetimeSeconds: 5 });
 const PLAYER_CONFIG = Object.freeze({
@@ -289,7 +314,7 @@ test('a shooter reports its charge and announces each shot with its direction', 
     const node = enemy(player.context, [SingleShotAttack]); node.setPosition(100, 0);
     const attack = node.getComponent(SingleShotAttack);
     const fired = [];
-    node.on(SingleShotAttack.FIRED, direction => fired.push(direction));
+    node.getComponent(SingleShotAttack).events.on(SingleShotAttack.FIRED, direction => fired.push(direction));
     attack.update(1.5);
     assert.equal(attack.chargeProgress, 0.75);
     assert.equal(fired.length, 0);
@@ -305,7 +330,7 @@ test('a skipped shot is not announced, and the charge reads zero before load', (
     const player = target();
     const node = enemy(player.context, [SingleShotAttack]);
     const fired = [];
-    node.on(SingleShotAttack.FIRED, direction => fired.push(direction));
+    node.getComponent(SingleShotAttack).events.on(SingleShotAttack.FIRED, direction => fired.push(direction));
     node.getComponent(SingleShotAttack).update(2);
     assert.equal(fired.length, 0, 'coincident positions skip the shot');
     assert.equal(new SingleShotAttack().chargeProgress, 0);
@@ -1117,7 +1142,7 @@ test('a match tears down after its player node was destroyed first, as a scene u
     assert.doesNotThrow(() => scene.match.onDestroy());
 });
 
-test('a popup tears down after its restart button was destroyed first, as a scene unload does', () => {
+test('a popup tears down after its restart button was destroyed first, as a scene unload does', async () => {
     const popup = new Node('Popup').addComponent(MatchResultPopup);
     popup.restartButton = new Node('Restart').addComponent(Button);
     popup.onLoad();
@@ -1134,6 +1159,12 @@ const UI_2D_LAYER = 1 << 25;
 const UI_3D_LAYER = 1 << 23;
 // Lets pending promise callbacks run.
 const tick = () => new Promise(resolve => setImmediate(resolve));
+// AssetService schedules the bundle request and handle delivery on promise continuations.
+async function flushResources() {
+    await tick();
+    resources.flush();
+    await tick();
+}
 
 class TestView extends UIView {
     opened = []; closedCount = 0;
@@ -1318,7 +1349,7 @@ test('a UI root in a scene loaded later removes itself and leaves the running on
     assert.ok(running.node.valid);
 });
 
-test('a UI root without its layers fails on load', () => {
+test('a UI root without its layers fails on load', async () => {
     const root = new Node('UIRoot').addComponent(UIRoot);
     assert.throws(() => root.onLoad(), /overlayLayer/);
 });
@@ -1343,7 +1374,7 @@ const resultScene = t => {
     t.after(() => results.onDestroy());
     // Finishes resource loads, then loads the shown popups as Cocos activation would; the fake does not.
     const openPopups = async () => {
-        await tick(); resources.flush(); await tick();
+        await tick(); await flushResources(); await tick();
         return root.popupLayer.children.filter(node => node.active).map(node => {
             const popup = node.getComponent(MatchResultPopup);
             if (!popup.loaded) { popup.onLoad(); popup.loaded = true; }
@@ -1397,7 +1428,7 @@ test('escape dismisses a view that allows back', async t => {
     const root = uiRoot(t);
     resources.assets.set('test/Plain', new Prefab('Plain', () => { const node = new Node('Plain'); node.addComponent(TestView); return node; }));
     const handle = UIRoot.router.open(route('test/Plain', 'screen', TestView));
-    await tick(); resources.flush(); await tick();
+    await tick(); await flushResources(); await tick();
     press(KeyCode.ESCAPE);
     root.update();
     assert.equal(await handle.result, undefined);
@@ -1470,7 +1501,7 @@ test('a projectile announces where it stopped and whether it hit', () => {
         node.addComponent(CombatBody).radiusPixels = 4;
         const flight = node.addComponent(ProjectileController);
         const finishes = [];
-        node.on(ProjectileController.FINISHED, finish => finishes.push({ finish, parent: node.parent }));
+        node.getComponent(ProjectileController).events.on(ProjectileController.FINISHED, finish => finishes.push({ finish, parent: node.parent }));
         flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => targets }, PROJECTILE, () => {});
         flight.lateUpdate(10);
         assert.equal(finishes.length, 1);
@@ -1512,8 +1543,8 @@ test('health emits damaged with the damage result for each hit that lowers healt
     const node = new Node('Actor');
     const health = node.addComponent(HealthController); health.initialize(20);
     const events = [];
-    node.on(HealthController.DAMAGED, result => events.push(result));
-    node.on(HealthController.DIED, () => events.push('died'));
+    node.getComponent(HealthController).events.on(HealthController.DAMAGED, result => events.push(result));
+    node.getComponent(HealthController).events.on(HealthController.DIED, () => events.push('died'));
     health.takeDamage(0);
     health.setInvulnerable('test', true); health.takeDamage(5); health.setInvulnerable('test', false);
     assert.deepEqual(events, [], 'hits that change nothing must not emit');
@@ -1524,8 +1555,8 @@ test('health emits damaged with the damage result for each hit that lowers healt
 test('a dash announces its start and end once each, including when death cuts it short', t => {
     const scene = dashScene(t);
     const events = [];
-    scene.player.on(PlayerDash.STARTED, () => events.push('started'));
-    scene.player.on(PlayerDash.ENDED, () => events.push('ended'));
+    scene.player.getComponent(PlayerDash).events.on(PlayerDash.STARTED, () => events.push('started'));
+    scene.player.getComponent(PlayerDash).events.on(PlayerDash.ENDED, () => events.push('ended'));
     holdKey(KeyCode.KEY_D);
     press(KeyCode.SPACE);
     scene.controller.update(0.05);
@@ -1765,7 +1796,7 @@ test('a shooter glows late in its charge, then flashes its muzzle and recoils wh
     shooter.visual.lateUpdate(0.1);
     near(shooter.body.position.x, 0);
     shooter.visual.onDestroy();
-    shooter.node.emit(SingleShotAttack.FIRED, { x: 1, y: 0 });
+    shooter.node.getComponent(SingleShotAttack).events.emit(SingleShotAttack.FIRED, { x: 1, y: 0 });
     assert.equal(shooter.muzzle.active, false, 'a destroyed visual no longer listens');
 });
 
@@ -1780,7 +1811,7 @@ test('enemy visuals fail on load without their child references', () => {
 const shippedConfig = name => {
     const asset = new JsonAsset();
     asset.name = name;
-    asset.json = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../../assets/config/${name}.json`), 'utf8'));
+    asset.json = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../../assets/resources/config/${name}.json`), 'utf8'));
     return asset;
 };
 // The game scene's tuned components, unconfigured and unloaded, with a GameplayConfigSource referencing them.
@@ -1807,16 +1838,18 @@ function configuredScene() {
     const match = new Node('World').addComponent(MatchController);
     Object.assign(match, { combat: floor.addComponent(CombatController), player });
     const source = new Node('World').addComponent(GameplayConfigSource);
-    Object.assign(source, {
-        matchConfig: shippedConfig('match'), playerConfig: shippedConfig('player'), enemiesConfig: shippedConfig('enemies'),
-        match, enemySpawner: spawner, player,
-    });
+    for (const name of ['match', 'player', 'enemies']) resources.assets.set('config/' + name, shippedConfig(name));
+    Object.assign(source, { match, enemySpawner: spawner, player });
     return { source, match, spawner, controller, dash, autoShoot, player };
 }
 
-test('the gameplay config source configures every scene component before it loads', t => {
+test('the gameplay config source configures every scene component before it loads', async t => {
     const scene = configuredScene();
     scene.source.onLoad();
+    assert.equal(scene.source.node.active, false);
+    await flushResources();
+    await new Promise(setImmediate);
+    assert.equal(scene.source.node.active, true);
     t.after(() => scene.match.onDestroy());
     for (const component of [scene.match, scene.spawner, scene.controller, scene.dash, scene.autoShoot]) {
         assert.doesNotThrow(() => component.onLoad(), component.constructor.name);
@@ -1826,46 +1859,48 @@ test('the gameplay config source configures every scene component before it load
     assert.equal(scene.dash.readiness, 1);
 });
 
-test('the gameplay config source fails on load naming a missing asset or reference', () => {
-    for (const [key, message] of [
-        ['matchConfig', /missing its matchConfig JSON asset/],
-        ['playerConfig', /missing its playerConfig JSON asset/],
-        ['enemiesConfig', /missing its enemiesConfig JSON asset/],
-        ['match', /missing its match reference/],
-        ['enemySpawner', /missing its enemy spawner reference/],
-        ['player', /missing its player with PlayerController and PlayerAutoShoot/],
-    ]) {
-        const scene = configuredScene();
-        scene.source[key] = null;
-        assert.throws(() => scene.source.onLoad(), message, key);
-    }
-});
-
-test('the gameplay config source fails on load naming an invalid value in the file', () => {
+test('failed gameplay config loading leaves the world inactive with a diagnostic', async () => {
     const scene = configuredScene();
-    scene.source.playerConfig.json.maxHealth = 0;
-    const warn = console.warn;
-    console.warn = () => {};
-    try {
-        assert.throws(() => scene.source.onLoad(), { message: 'player.maxHealth is missing or invalid.' });
-    } finally {
-        console.warn = warn;
-    }
+    resources.assets.delete('config/player');
+    const count = loggedErrors.length;
+    scene.source.onLoad();
+    await flushResources();
+    await new Promise(setImmediate);
+    assert.equal(scene.source.node.active, false);
+    assert.equal(loggedErrors.length, count + 1);
+    assert.match(loggedErrors.at(-1)[1].message, /config\/player/);
 });
 
-test('a tuned component fails on load without its gameplay config and rejects a second configure', () => {
+test('invalid gameplay config leaves the world inactive before component configuration', async () => {
+    const scene = configuredScene();
+    resources.assets.get('config/player').json.maxHealth = 0;
+    scene.source.onLoad();
+    await flushResources();
+    await new Promise(setImmediate);
+    assert.equal(scene.source.node.active, false);
+    assert.match(loggedErrors.at(-1)[1].message, /player.maxHealth/);
+});
+
+test('a tuned component fails on load without its gameplay config and rejects a second configure', async () => {
     const scene = configuredScene();
     for (const component of [scene.match, scene.spawner, scene.controller, scene.dash, scene.autoShoot]) {
         assert.throws(() => component.onLoad(), /has no gameplay config\. GameplayConfigSource must configure it/, component.constructor.name);
     }
     scene.source.onLoad();
-    assert.throws(() => scene.source.onLoad(), /is already configured/);
+    await flushResources();
+    await new Promise(setImmediate);
+    scene.source.onLoad();
+    await flushResources();
+    await new Promise(setImmediate);
+    assert.match(loggedErrors.at(-1)[1].message, /is already configured/);
 });
 
-test('an enemy prefab without a gameplay config entry fails the spawner on load, naming it', () => {
+test('an enemy prefab without a gameplay config entry fails the spawner on load, naming it', async () => {
     const scene = configuredScene();
     scene.spawner.enemyPrefabs[0].name = 'Renamed';
     scene.source.onLoad();
+    await flushResources();
+    await new Promise(setImmediate);
     assert.throws(() => scene.spawner.onLoad(), /Enemy prefab "Renamed" has no entry under prefabs in enemies\.json; it has: ChaserEnemy, ShooterEnemy\./);
 });
 
@@ -2177,8 +2212,359 @@ test('combat start creates the fight\'s enemies, projectiles and effects ahead o
     assert.equal(named(scene.floor.children.find(child => child.name === 'Projectiles'), 'Launch').length, 1);
 });
 
-test('combat refuses a player that is not a direct child of the floor', () => {
+test('combat refuses a player that is not a direct child of the floor', async () => {
     const scene = arena(1);
     const holder = new Node('Holder'); holder.parent = scene.floor; scene.player.parent = holder;
     assert.throws(() => scene.combat.start(), /player "Player" to be a direct child of the floor "Floor"/);
+});
+
+const { ShotSound } = load('audio/ShotSound.ts');
+const { GameAudioController } = load('audio/GameAudioController.ts');
+const { AUDIO_CUES: GAME_AUDIO_CUES } = load('audio/AudioCuePolicy.ts');
+const { SoundEffects } = loadFile(path.resolve(__dirname, '../../assets/framework/services/audio/SoundEffects.ts'));
+
+async function audioScene(t, { unlock = true, loadClips = true, loadBank = true, freshBrowser = true } = {}) {
+    // Each fixture represents a new browser session unless testing a scene reload.
+    if (freshBrowser) GameAudioController.browserActivated = false;
+    audioPlays.length = 0;
+    const scene = matchScene(t);
+    const audio = scene.match.node.addComponent(GameAudioController);
+    Object.assign(audio, { combat: scene.combat, match: scene.match });
+    const bank = Object.fromEntries(GAME_AUDIO_CUES.map(cue => [cue, 'sfx/' + cue]));
+    bank.gameplayMusic = 'music/arena';
+    resources.assets.set(bank.gameplayMusic, new AudioClip('arena'));
+    resources.assets.set('config/sound-bank', Object.assign(new JsonAsset(), { json: bank }));
+    for (const cue of GAME_AUDIO_CUES) resources.assets.set(bank[cue], new AudioClip(cue));
+    audio.onLoad(); audio.onEnable();
+    if (loadBank) await flushResources();
+    if (loadBank && loadClips) await flushResources();
+    if (unlock) audio.enableSound();
+    t.after(() => audio.onDestroy());
+    return { ...scene, audio };
+}
+
+const playedCues = () => audioPlays.map(play => play.clip);
+
+test('audio drops browser startup cues and starts only new cues after a gesture', async t => {
+    const scene = await audioScene(t, { unlock: false });
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: 100, y: 0 }, { x: -1, y: 0 });
+    scene.player.getComponent(PlayerDash).events.emit(PlayerDash.STARTED);
+    assert.deepEqual(playedCues(), []);
+    input.emit(Input.EventType.MOUSE_UP);
+    assert.deepEqual(playedCues(), [], 'unlock does not replay stale shots or dash');
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: 100, y: 0 }, { x: -1, y: 0 });
+    assert.deepEqual(playedCues(), ['enemyShot']);
+});
+
+test('actual player and enemy launches each sound once, while halted launches stay silent', async t => {
+    const scene = await audioScene(t);
+    assert.deepEqual(playedCues(), [], 'prewarming does not play launch sounds');
+    scene.spawn({ x: 100, y: 0 });
+    scene.autoShoot.lateUpdate(0.5);
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: 100, y: 0 }, { x: -1, y: 0 });
+    assert.deepEqual(playedCues(), ['playerShot', 'enemyShot']);
+    flyAll(scene, 6);
+    scene.audio.update(0.5);
+    scene.autoShoot.lateUpdate(0.5);
+    assert.equal(playedCues().filter(cue => cue === 'playerShot').length, 2, 'pooled flight sounds again');
+    scene.combat.halt();
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: 100, y: 0 }, { x: -1, y: 0 });
+    assert.equal(playedCues().filter(cue => cue === 'enemyShot').length, 1);
+});
+
+test('a player weapon can use the large laser sound and still hit an enemy', async t => {
+    const scene = await audioScene(t);
+    const [enemy] = scene.spawn({ x: 100, y: 0 });
+    scene.autoShoot.shotSound = ShotSound.LargeLaser;
+    scene.autoShoot.lateUpdate(0.5);
+    assert.deepEqual(playedCues(), ['enemyShot']);
+    flyAll(scene, 0.5);
+    assert.ok(hp(enemy) < 30);
+});
+
+test('damage chooses hurt or destruction once across pooled enemy lives', async t => {
+    const scene = await audioScene(t);
+    const [first] = scene.spawn({ x: 100, y: 0 });
+    first.getComponent(HealthController).takeDamage(10);
+    first.getComponent(HealthController).takeDamage(20);
+    assert.deepEqual(playedCues(), ['enemyHurt', 'enemyDestroyed']);
+    assert.equal(first.active, false);
+    assert.equal(audioPlays[1].source.state, AudioSource.AudioState.PLAYING, 'scene-host death sound outlives enemy');
+    scene.audio.update(1);
+    const events = first.getComponent(HealthController).events;
+    const subscribe = events.on.bind(events);
+    let subscriptions = 0;
+    events.on = (...args) => { subscriptions++; return subscribe(...args); };
+    const [reused] = scene.spawn({ x: 100, y: 0 });
+    assert.equal(reused, first);
+    reused.getComponent(HealthController).takeDamage(30);
+    assert.deepEqual(playedCues(), ['enemyHurt', 'enemyDestroyed', 'enemyDestroyed']);
+    assert.equal(subscriptions, 0, 'reusing an enemy must not register another damage listener');
+});
+
+test('invulnerable and zero damage are silent; lethal player damage plays only defeat', async t => {
+    const scene = await audioScene(t);
+    scene.health.setInvulnerable('test', true);
+    scene.health.takeDamage(10);
+    scene.health.setInvulnerable('test', false);
+    scene.health.takeDamage(0);
+    assert.deepEqual(playedCues(), []);
+    scene.health.takeDamage(10);
+    scene.health.takeDamage(90);
+    scene.health.takeDamage(10);
+    scene.floor.getComponent(CombatController).events.emit(CombatController.SHOT_FIRED, ShotSound.SmallLaser);
+    assert.deepEqual(playedCues(), ['playerHurt', 'defeated']);
+    assert.equal(audioPlays[0].source.state, AudioSource.AudioState.STOPPED);
+});
+
+test('accepted dash sounds once and ignored cooldown input stays silent', async t => {
+    const scene = await audioScene(t);
+    const transitions = [];
+    scene.player.getComponent(PlayerDash).events.on(PlayerDash.STARTED, () => transitions.push('started'));
+    scene.player.getComponent(PlayerDash).events.on(PlayerDash.ENDED, () => transitions.push('ended'));
+    holdKey(KeyCode.KEY_D); press(KeyCode.SPACE);
+    scene.controller.update(0.15);
+    releaseKey(KeyCode.SPACE); press(KeyCode.SPACE);
+    scene.controller.update(0.1);
+    assert.deepEqual(playedCues(), ['dash']);
+    assert.deepEqual(transitions, ['started', 'ended'], 'a whole dash consumed in one frame still has balanced events');
+});
+
+test('survival stops combat voices, sounds once, and still accepts UI confirmation', async t => {
+    const scene = await audioScene(t);
+    scene.player.getComponent(PlayerDash).events.emit(PlayerDash.STARTED);
+    scene.match.update(60); scene.match.update(60);
+    scene.player.getComponent(PlayerDash).events.emit(PlayerDash.STARTED);
+    assert.deepEqual(playedCues(), ['dash', 'survived']);
+    assert.equal(audioPlays[0].source.state, AudioSource.AudioState.STOPPED);
+    GameAudioController.playConfirm();
+    assert.deepEqual(playedCues(), ['dash', 'survived', 'confirm']);
+});
+
+test('an outcome before browser activation is never replayed later', async t => {
+    const scene = await audioScene(t, { unlock: false });
+    scene.match.update(60);
+    input.emit(Input.EventType.TOUCH_END);
+    assert.deepEqual(playedCues(), []);
+    scene.player.getComponent(PlayerDash).events.emit(PlayerDash.STARTED);
+    assert.deepEqual(playedCues(), []);
+    GameAudioController.playConfirm();
+    assert.deepEqual(playedCues(), ['confirm']);
+});
+
+test('backgrounding stops effects and showing does not replay them', async t => {
+    const scene = await audioScene(t);
+    scene.player.getComponent(PlayerDash).events.emit(PlayerDash.STARTED);
+    game.emit(Game.EVENT_HIDE);
+    assert.equal(audioPlays[0].source.state, AudioSource.AudioState.STOPPED);
+    scene.player.getComponent(PlayerDash).events.emit(PlayerDash.STARTED);
+    assert.deepEqual(playedCues(), ['dash']);
+    game.emit(Game.EVENT_SHOW);
+    scene.player.getComponent(PlayerDash).events.emit(PlayerDash.STARTED);
+    assert.deepEqual(playedCues(), ['dash', 'dash']);
+});
+
+test('sound service limits voices, preserves cue gains and balances clip ownership', () => {
+    const host = new Node('Audio');
+    const sfx = new SoundEffects(host, { voices: 2 });
+    const clip = new AudioClip('laser');
+    sfx.setClip('shot', clip, 0.3);
+    for (let i = 0; i < 10; i++) sfx.play('shot');
+    assert.equal(host.getComponents(AudioSource).length, 2);
+    sfx.setVolume(0.5);
+    for (const source of host.getComponents(AudioSource)) assert.equal(source.volume, 0.15);
+    sfx.setMuted(true);
+    for (const source of host.getComponents(AudioSource)) assert.equal(source.volume, 0);
+    sfx.setMuted(false);
+    assert.equal(host.getComponent(AudioSource).volume, 0.15);
+    assert.equal(clip.refs, 1);
+    assert.throws(() => sfx.setClip('shot', clip, NaN), /gain/);
+    sfx.clear(); sfx.clear();
+    assert.equal(clip.refs, 0);
+    assert.equal(host.getComponents(AudioSource).length, 0);
+});
+
+test('scene audio teardown removes subscriptions and releases clips even after child destruction', async t => {
+    const scene = await audioScene(t);
+    const [enemy] = scene.spawn({ x: 100, y: 0 });
+    const clips = GAME_AUDIO_CUES.map(cue => resources.assets.get('sfx/' + cue));
+    assert.ok(clips.every(clip => clip.refs === 1));
+    enemy.destroyImmediate(); scene.player.destroyImmediate(); scene.floor.destroyImmediate();
+    scene.audio.onDestroy();
+    assert.ok(clips.every(clip => clip.refs === 0));
+    assert.equal(scene.audio.node.getComponents(AudioSource).length, 0);
+    assert.equal(input.listeners.filter(l => l.target === scene.audio).length, 0);
+    assert.equal((game.events.get(Game.EVENT_HIDE) ?? []).length, 0);
+    assert.equal((game.events.get(Game.EVENT_SHOW) ?? []).length, 0);
+});
+
+test('result popup confirms only accepted clicks and drops the scene callback on close', () => {
+    const popup = new Node('Result').addComponent(MatchResultPopup);
+    popup.restartButton = new Node('Restart').addComponent(Button);
+    let confirmations = 0;
+    popup.onLoad(); popup.onOpen({ onConfirm: () => confirmations++ });
+    popup.restartButton.node.emit(Button.EventType.CLICK);
+    assert.equal(confirmations, 1);
+    popup.onClose();
+    popup.restartButton.node.emit(Button.EventType.CLICK);
+    assert.equal(confirmations, 1);
+    popup.onDestroy();
+});
+
+test('pending clips cannot attach to a destroyed host or replay an early cue', async t => {
+    const scene = await audioScene(t, { loadClips: false });
+    GameAudioController.play('dash');
+    scene.audio.onDestroy();
+    await flushResources();
+    GameAudioController.play('dash');
+    assert.deepEqual(playedCues(), []);
+    assert.equal(scene.audio.node.getComponents(AudioSource).length, 0);
+    for (const cue of GAME_AUDIO_CUES) assert.equal(resources.assets.get('sfx/' + cue).refs, 0);
+});
+
+test('gameplay music waits for a gesture, resumes after hiding and stops at match end', async t => {
+    const scene = await audioScene(t, { unlock: false });
+    const track = scene.audio.node.getComponents(AudioSource).find(source => source.loop);
+    assert.ok(track);
+    assert.equal(track.state, AudioSource.AudioState.STOPPED);
+    scene.audio.enableSound();
+    assert.equal(track.state, AudioSource.AudioState.PLAYING);
+    game.emit(Game.EVENT_HIDE);
+    assert.equal(track.state, AudioSource.AudioState.PAUSED);
+    game.emit(Game.EVENT_SHOW);
+    assert.equal(track.state, AudioSource.AudioState.PLAYING);
+    scene.match.update(60);
+    assert.equal(track.clip, null);
+    assert.equal(resources.assets.get('music/arena').refs, 0);
+});
+
+test('reloaded scenes retain browser activation for music and effects without another gesture', async t => {
+    const first = await audioScene(t);
+    GameAudioController.playConfirm();
+    first.audio.onDestroy();
+    const next = await audioScene(t, { unlock: false, freshBrowser: false });
+    const music = next.audio.node.getComponents(AudioSource).find(source => source.loop);
+    assert.equal(music.state, AudioSource.AudioState.PLAYING);
+    GameAudioController.play('dash');
+    assert.deepEqual(playedCues(), ['dash']);
+});
+
+test('config initialization reports missing scene references and keeps gameplay inactive', async () => {
+    for (const key of ['match', 'enemySpawner', 'player']) {
+        const scene = configuredScene();
+        scene.source[key] = null;
+        scene.source.onLoad();
+        await flushResources();
+        await new Promise(setImmediate);
+        assert.equal(scene.source.node.active, false);
+        assert.match(loggedErrors.at(-1)[1].message, /missing its/);
+    }
+});
+
+test('pending config loading cannot reactivate a destroyed scene', async () => {
+    const scene = configuredScene();
+    scene.source.onLoad();
+    scene.source.node.destroyImmediate();
+    await flushResources();
+    await new Promise(setImmediate);
+    assert.equal(scene.source.node.active, false);
+});
+
+test('config loading acquires and releases every JSON asset on success and failure', async () => {
+    for (const invalid of [false, true]) {
+        const scene = configuredScene();
+        if (invalid) resources.assets.get('config/player').json.maxHealth = 0;
+        scene.source.onLoad();
+        await new Promise(setImmediate);
+        await flushResources();
+        await new Promise(setImmediate);
+        for (const name of ['match', 'player', 'enemies']) {
+            const asset = resources.assets.get('config/' + name);
+            assert.equal(asset.acquired, 1, name);
+            assert.equal(asset.refs, 0, name);
+        }
+    }
+});
+
+test('health typed subscriptions can unsubscribe and are cleared on destruction', () => {
+    const health = new Node('Actor').addComponent(HealthController);
+    health.initialize(20);
+    const damage = [];
+    const unsubscribe = health.events.on(HealthController.DAMAGED, result => damage.push(result.damageApplied));
+    health.takeDamage(1);
+    unsubscribe(); unsubscribe();
+    health.takeDamage(1);
+    health.events.on(HealthController.DAMAGED, result => damage.push(result.damageApplied));
+    health.onDestroy();
+    health.takeDamage(1);
+    assert.deepEqual(damage, [1]);
+});
+
+test('audio loading releases bank handles and transfers clip ownership to playback', async t => {
+    const scene = await audioScene(t);
+    const bank = resources.assets.get('config/sound-bank');
+    assert.equal(bank.acquired, 1);
+    assert.equal(bank.refs, 0);
+    const clips = [...GAME_AUDIO_CUES.map(cue => resources.assets.get('sfx/' + cue)), resources.assets.get('music/arena')];
+    for (const clip of clips) {
+        assert.equal(clip.acquired, 2, 'loader and playback each acquire a reference');
+        assert.equal(clip.refs, 1, 'only playback retains a reference');
+    }
+    scene.audio.onDestroy();
+    for (const clip of clips) assert.equal(clip.refs, 0);
+});
+
+test('invalid and missing sound banks report an error without retaining JSON or starting audio', async t => {
+    for (const missing of [false, true]) {
+        const scene = await audioScene(t, { loadBank: false });
+        const bank = resources.assets.get('config/sound-bank');
+        if (missing) resources.assets.delete('config/sound-bank');
+        else bank.json = [];
+        const errors = loggedErrors.length;
+        await flushResources();
+        assert.equal(loggedErrors.length, errors + 1);
+        assert.match(loggedErrors.at(-1)[0], /sound-bank/);
+        assert.equal(bank.refs, 0);
+        assert.equal(scene.audio.node.getComponents(AudioSource).length, 0);
+        scene.audio.onDestroy();
+    }
+});
+
+test('failed clip loads report their paths while other cues still play', async t => {
+    await audioScene(t, { loadClips: false });
+    resources.assets.delete('sfx/dash');
+    resources.assets.delete('music/arena');
+    const errors = loggedErrors.length;
+    await flushResources();
+    assert.equal(loggedErrors.length, errors + 2);
+    assert.ok(loggedErrors.slice(errors).some(entry => entry[0].includes('sfx/dash')));
+    assert.ok(loggedErrors.slice(errors).some(entry => entry[0].includes('music/arena')));
+    GameAudioController.play('dash');
+    GameAudioController.play('confirm');
+    assert.deepEqual(playedCues(), ['confirm']);
+});
+
+test('music arriving after match completion releases its handle without starting', async t => {
+    const scene = await audioScene(t, { loadClips: false });
+    scene.match.update(60);
+    await flushResources();
+    const music = resources.assets.get('music/arena');
+    assert.equal(music.acquired, 1);
+    assert.equal(music.refs, 0);
+    assert.ok(scene.audio.node.getComponents(AudioSource).every(source => !source.loop));
+    assert.deepEqual(playedCues(), [], 'a late result cue must not replay');
+});
+
+test('destroying the config source disposes pending loads without configuring the old scene', async () => {
+    const scene = configuredScene();
+    scene.source.onLoad();
+    await tick();
+    scene.source.node.destroyImmediate();
+    scene.source.onDestroy();
+    const errors = loggedErrors.length;
+    await flushResources();
+    assert.equal(scene.source.node.active, false);
+    assert.equal(loggedErrors.length, errors);
+    for (const name of ['match', 'player', 'enemies']) assert.equal(resources.assets.get('config/' + name).refs, 0);
+    assert.throws(() => scene.match.onLoad(), /has no gameplay config/);
 });

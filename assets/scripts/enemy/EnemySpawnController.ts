@@ -1,4 +1,5 @@
 import { _decorator, Component, director, isValid, Node, Prefab, UITransform } from 'cc';
+import { EventService } from '../../framework/services/event/EventService';
 import { PoolService } from '../../framework/services/pool/PoolService';
 import { EnemySpawnModel } from './EnemySpawnModel';
 import { EnemyController } from './EnemyController';
@@ -19,6 +20,14 @@ const NO_FRAME = -1;
 @ccclass('EnemySpawnController')
 @requireComponent(UITransform)
 export class EnemySpawnController extends Component {
+    /** Emitted by this component with the enemy node after each successful activation, including pooled reuse. */
+    static readonly SPAWNED = 'enemy-spawned';
+
+    /** Typed events local to this component. Subscriptions survive pooled reuse; unsubscribe on teardown. */
+    readonly events = new EventService<{
+        [EnemySpawnController.SPAWNED]: Node;
+    }>();
+
     @property([Prefab])
     enemyPrefabs: Prefab[] = [];
 
@@ -99,12 +108,13 @@ export class EnemySpawnController extends Component {
             const pool = this.pools[position.prefabIndex];
             const config = this.prefabConfigs[position.prefabIndex];
             this.livingTargetsFrame = NO_FRAME;
-            pool.spawn(enemies, enemy => {
+            const enemy = pool.spawn(enemies, enemy => {
                 const controller = enemy.getComponent(EnemyController);
                 if (!controller) throw new Error(`Enemy prefab "${config.name}" requires EnemyController on its root.`);
                 controller.initialize(context, config, () => this.release(pool, enemy));
                 enemy.setPosition(position.x, position.y, 0);
             });
+            this.events.emit(EnemySpawnController.SPAWNED, enemy);
         }
     }
 
@@ -138,6 +148,7 @@ export class EnemySpawnController extends Component {
     }
 
     onDestroy(): void {
+        this.events.clear();
         for (const pool of this.pools) pool.dispose();
         this.enemies?.destroy();
     }

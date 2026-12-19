@@ -1,4 +1,5 @@
-import { _decorator, Component, JsonAsset, Node } from 'cc';
+import { _decorator, Component, error, isValid, JsonAsset, Node } from 'cc';
+import { AssetService } from '../../framework/services/asset/AssetService';
 import { ConfigSection } from '../../framework/services/config/ConfigSection';
 import { EnemySpawnController } from '../enemy/EnemySpawnController';
 import { MatchController } from '../match/MatchController';
@@ -16,16 +17,10 @@ const { ccclass, property, executionOrder } = _decorator;
 @ccclass('GameplayConfigSource')
 // Cocos sorts every onLoad of a scene activation by execution order, so this configures the scene's components
 // before their own onLoad, including MatchController's at -1.
+// Deactivation cancels the remaining activation callbacks until configuration completes.
 @executionOrder(-10)
 export class GameplayConfigSource extends Component {
-    @property({ type: JsonAsset, tooltip: 'assets/config/match.json: match length and enemy spawning.' })
-    matchConfig: JsonAsset | null = null;
-
-    @property({ type: JsonAsset, tooltip: 'assets/config/player.json: player movement, health, auto-shoot and dash.' })
-    playerConfig: JsonAsset | null = null;
-
-    @property({ type: JsonAsset, tooltip: 'assets/config/enemies.json: each enemy prefab\'s values, by prefab name.' })
-    enemiesConfig: JsonAsset | null = null;
+    private readonly assets = new AssetService();
 
     @property(MatchController)
     match: MatchController | null = null;
@@ -39,17 +34,27 @@ export class GameplayConfigSource extends Component {
     player: Node | null = null;
 
     onLoad(): void {
+        // Suspend pending component activation while the resource requests complete.
+        this.node.active = false;
+        void this.loadAndConfigure().catch(reason => {
+            // Scene teardown disposes pending loads; only a live scene needs a startup diagnostic.
+            if (isValid(this.node, true)) error('Could not initialize gameplay config.', reason);
+        });
+    }
+
+    private async loadAndConfigure(): Promise<void> {
         const owner = `GameplayConfigSource on "${this.node.name}"`;
-        const file = (asset: JsonAsset | null, field: string): ConfigSection => {
-            if (!asset?.json) throw new Error(`${owner} is missing its ${field} JSON asset.`);
-            // Cocos names a JSON asset after its file without the extension, so errors read like player.maxHealth.
-            return new ConfigSection(asset.json, asset.name);
+        const load = async (name: string): Promise<ConfigSection> => {
+            const handle = await this.assets.load('config/' + name, JsonAsset);
+            try {
+                return new ConfigSection(handle.asset.json, name);
+            } finally {
+                handle.release();
+            }
         };
-        const files = {
-            match: file(this.matchConfig, 'matchConfig'),
-            player: file(this.playerConfig, 'playerConfig'),
-            enemies: file(this.enemiesConfig, 'enemiesConfig'),
-        };
+        const [match, player, enemies] = await Promise.all(['match', 'player', 'enemies'].map(load));
+        if (!isValid(this.node, true)) return;
+        const files = { match, player, enemies };
         if (!this.match) throw new Error(`${owner} is missing its match reference.`);
         if (!this.enemySpawner) throw new Error(`${owner} is missing its enemy spawner reference.`);
         const playerController = this.player?.getComponent(PlayerController) ?? null;
@@ -64,5 +69,10 @@ export class GameplayConfigSource extends Component {
         autoShoot.configure(config.player.autoShoot);
         // Dash is an optional ability; a player without it ignores its values.
         this.player?.getComponent(PlayerDash)?.configure(config.player.dash);
+        this.node.active = true;
+    }
+
+    onDestroy(): void {
+        this.assets.dispose();
     }
 }

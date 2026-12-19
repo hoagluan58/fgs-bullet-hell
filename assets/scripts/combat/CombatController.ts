@@ -1,4 +1,6 @@
+import { ShotSound } from '../audio/ShotSound';
 import { _decorator, Component, isValid, Node, Prefab, UITransform } from 'cc';
+import { EventService } from '../../framework/services/event/EventService';
 import type { ProjectileConfig } from '../config/GameplayConfig';
 import { EnemySpawnController } from '../enemy/EnemySpawnController';
 import { PlayerAutoShoot } from '../player/PlayerAutoShoot';
@@ -25,6 +27,14 @@ const PREWARMED_EFFECTS_PER_PREFAB = 8;
 @ccclass('CombatController')
 @requireComponent([UITransform, EnemySpawnController])
 export class CombatController extends Component implements CombatContext {
+    /** Emitted by this component after a successful launch, with the weapon's selected ShotSound. Prewarming emits nothing. */
+    static readonly SHOT_FIRED = 'combat-shot-fired';
+
+    /** Typed events local to this component. Subscriptions survive pooled reuse; unsubscribe on teardown. */
+    readonly events = new EventService<{
+        [CombatController.SHOT_FIRED]: ShotSound;
+    }>();
+
     @property(Node)
     player: Node | null = null;
 
@@ -75,8 +85,8 @@ export class CombatController extends Component implements CombatContext {
         const playerContext: PlayerCombatContext = {
             get halted() { return isHalted(); },
             getTargets: playerProjectiles.getTargets,
-            fireProjectile: (prefab, projectile, position, direction) =>
-                this.spawnProjectile(prefab, projectile, position, direction, playerProjectiles),
+            fireProjectile: (prefab, projectile, position, direction, shotSound = ShotSound.SmallLaser) =>
+                this.spawnProjectile(prefab, projectile, position, direction, playerProjectiles, shotSound),
         };
         spawner.initialize(this);
         autoShoot.initialize(playerContext);
@@ -107,15 +117,17 @@ export class CombatController extends Component implements CombatContext {
     }
 
     /** Enemy shots; they can hit only the player. */
-    fireProjectile(prefab: Prefab, projectile: ProjectileConfig, position: Point, direction: Point): void {
-        if (this.enemyProjectiles) this.spawnProjectile(prefab, projectile, position, direction, this.enemyProjectiles);
+    fireProjectile(prefab: Prefab, projectile: ProjectileConfig, position: Point, direction: Point, shotSound = ShotSound.LargeLaser): void {
+        if (this.enemyProjectiles) this.spawnProjectile(prefab, projectile, position, direction, this.enemyProjectiles, shotSound);
     }
 
     private spawnProjectile(
         prefab: Prefab, projectile: ProjectileConfig, position: Point, direction: Point, targets: ProjectileContext,
+        shotSound: ShotSound,
     ): void {
         if (this.disposed || this.isHalted || !this.projectiles) return;
         this.projectiles.spawn(prefab, projectile, position, direction, targets);
+        this.events.emit(CombatController.SHOT_FIRED, shotSound);
     }
 
     // Creates the enemies, projectiles and effects of the coming fight now, while nothing is moving yet.
@@ -129,6 +141,7 @@ export class CombatController extends Component implements CombatContext {
     }
 
     onDestroy(): void {
+        this.events.clear();
         this.disposed = true;
         this.projectiles?.dispose();
     }

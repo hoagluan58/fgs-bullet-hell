@@ -36,8 +36,10 @@ export class EffectPool extends Component {
         if (!pool) {
             pool = new PoolService(prefab, {
                 maxIdle: MAX_IDLE_EFFECTS_PER_PREFAB,
-                setup: effect => effect.on(FadeOutEffect.FINISHED, this.onEffectFinished, this),
-                reset: effect => effect.off(FadeOutEffect.FINISHED, this.onEffectFinished, this),
+                setup: effect => {
+                    // One finish per activation; destruction also clears the effect's subscriptions.
+                    effect.getComponent(FadeOutEffect)?.events.once(FadeOutEffect.FINISHED, node => this.onEffectFinished(node));
+                },
             });
             this.pools.set(prefab, pool);
         }

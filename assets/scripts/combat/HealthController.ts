@@ -1,4 +1,5 @@
 import { _decorator, Component } from 'cc';
+import { EventService } from '../../framework/services/event/EventService';
 import { HealthModel } from './HealthModel';
 import type { DamageResult } from './HealthModel';
 
@@ -7,11 +8,17 @@ const { ccclass } = _decorator;
 /** Shared damage entry point. The actor initializes HP and handles its own death effects. */
 @ccclass('HealthController')
 export class HealthController extends Component {
-    /** Emitted on this node once, after lethal damage updates health. No arguments. */
+    /** Emitted by this component once, after lethal damage updates health. No arguments. */
     static readonly DIED = 'health-died';
 
-    /** Emitted on this node with the DamageResult each time damage lowers health, before DIED on a lethal hit. */
+    /** Emitted by this component with the DamageResult each time damage lowers health, before DIED on a lethal hit. */
     static readonly DAMAGED = 'health-damaged';
+
+    /** Typed events local to this component. Subscriptions survive pooled reuse; unsubscribe on teardown. */
+    readonly events = new EventService<{
+        [HealthController.DAMAGED]: DamageResult;
+        [HealthController.DIED]: void;
+    }>();
 
     private model: HealthModel | null = null;
 
@@ -43,13 +50,17 @@ export class HealthController extends Component {
     /** Applies damage, emits DAMAGED when health drops and DIED once. Invalid damage throws without changing health. */
     takeDamage(amount: number): DamageResult {
         const result = this.health.takeDamage(amount);
-        if (result.damageApplied > 0) this.node.emit(HealthController.DAMAGED, result);
-        if (result.died) this.node.emit(HealthController.DIED);
+        if (result.damageApplied > 0) this.events.emit(HealthController.DAMAGED, result);
+        if (result.died) this.events.emit(HealthController.DIED, undefined);
         return result;
     }
 
     private get health(): HealthModel {
         if (!this.model) throw new Error(`Health on "${this.node.name}" must be initialized before use.`);
         return this.model;
+    }
+
+    onDestroy(): void {
+        this.events.clear();
     }
 }

@@ -7,11 +7,13 @@ import type { UIHandle, UIRoute } from '../core/UIRoute';
 import type { UIRouter } from '../core/UIRouter';
 import type { MatchResultChoice } from './MatchResultPopup';
 import { UIRoutes } from '../UIRoutes';
+import { GameAudioController } from '../../audio/GameAudioController';
+import type { MatchResultData } from './MatchResultPopup';
 
 const { ccclass, property } = _decorator;
 
 // A record, so adding an outcome fails to compile until it has a popup.
-const POPUP_BY_OUTCOME: Readonly<Record<MatchOutcome, UIRoute<void, MatchResultChoice>>> = {
+const POPUP_BY_OUTCOME: Readonly<Record<MatchOutcome, UIRoute<MatchResultData | undefined, MatchResultChoice>>> = {
     survived: UIRoutes.matchSurvived,
     defeated: UIRoutes.matchDefeated,
 };
@@ -49,7 +51,7 @@ export class MatchResultController extends Component {
     private show(result: MatchResult): void {
         const match = this.match;
         if (!match || !this.router) return;
-        this.popup = this.router.open(POPUP_BY_OUTCOME[result.outcome]);
+        this.popup = this.router.open(POPUP_BY_OUTCOME[result.outcome], { onConfirm: GameAudioController.playConfirm });
         this.popup.result.then(choice => {
             if (choice === 'restart') match.restart();
         }, reason => error('Could not show the match result popup.', reason));

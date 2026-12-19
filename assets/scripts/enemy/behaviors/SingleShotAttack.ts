@@ -1,4 +1,7 @@
-import { _decorator, Component, Prefab } from 'cc';
+import type { Point } from '../../combat/CombatGeometry';
+import { EventService } from '../../../framework/services/event/EventService';
+import { ShotSound } from '../../audio/ShotSound';
+import { _decorator, Component, Enum, Prefab } from 'cc';
 import { directionTo } from '../../combat/CombatGeometry';
 import type { PrewarmsSpawns, SpawnPrewarmer } from '../../combat/SpawnPrewarm';
 import type { ProjectileConfig } from '../../config/GameplayConfig';
@@ -11,11 +14,19 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('SingleShotAttack')
 @requireComponent(EnemyController)
 export class SingleShotAttack extends Component implements PrewarmsSpawns {
-    /** Emitted on this node with the shot's unit direction, right after a projectile is fired. */
+    /** Emitted by this component with the shot's unit direction, right after a projectile is fired. */
     static readonly FIRED = 'single-shot-fired';
+
+    /** Typed events local to this component. Subscriptions survive pooled reuse; unsubscribe on teardown. */
+    readonly events = new EventService<{
+        [SingleShotAttack.FIRED]: Point;
+    }>();
 
     @property({ type: Prefab, tooltip: 'Projectile fired at the player; it can hit only the player.' })
     projectilePrefab: Prefab | null = null;
+
+    @property({ type: Enum(ShotSound), tooltip: 'Sound played when this weapon launches a projectile.' })
+    shotSound = ShotSound.LargeLaser;
 
     private actor: EnemyController | null = null;
     private timer: ShotTimer | null = null;
@@ -49,7 +60,11 @@ export class SingleShotAttack extends Component implements PrewarmsSpawns {
         if (!this.timer.update(deltaSeconds, target !== null) || !target) return;
         const direction = directionTo(this.node.position, target.position);
         if (!direction) return;
-        context.fireProjectile(this.projectilePrefab, this.projectile, this.node.position, direction);
-        this.node.emit(SingleShotAttack.FIRED, direction);
+        context.fireProjectile(this.projectilePrefab, this.projectile, this.node.position, direction, this.shotSound);
+        this.events.emit(SingleShotAttack.FIRED, direction);
+    }
+
+    onDestroy(): void {
+        this.events.clear();
     }
 }

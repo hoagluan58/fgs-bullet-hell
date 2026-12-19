@@ -7,7 +7,7 @@ import { readGameplayConfig } from '../assets/scripts/config/GameplayConfig.ts';
 const FILE_NAMES = ['match', 'player', 'enemies'];
 /** The shipped files' data, keyed by file name. */
 const shipped = () => Object.fromEntries(FILE_NAMES.map(name =>
-    [name, JSON.parse(readFileSync(new URL(`../assets/config/${name}.json`, import.meta.url), 'utf8'))]));
+    [name, JSON.parse(readFileSync(new URL(`../assets/resources/config/${name}.json`, import.meta.url), 'utf8'))]));
 const silent = () => {};
 const sections = (data, report = silent) => Object.fromEntries(Object.entries(data).map(([name, json]) =>
     [name, new ConfigSection(json, name, report)]));

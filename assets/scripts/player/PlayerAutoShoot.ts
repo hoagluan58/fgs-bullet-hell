@@ -1,4 +1,5 @@
-import { _decorator, Component, Prefab } from 'cc';
+import { ShotSound } from '../audio/ShotSound';
+import { _decorator, Component, Enum, Prefab } from 'cc';
 import type { PlayerCombatContext } from '../combat/CombatContext';
 import { HealthController } from '../combat/HealthController';
 import type { PrewarmsSpawns, SpawnPrewarmer } from '../combat/SpawnPrewarm';
@@ -17,6 +18,9 @@ const { ccclass, property, requireComponent } = _decorator;
 export class PlayerAutoShoot extends Component implements PrewarmsSpawns {
     @property({ type: Prefab, tooltip: 'Projectile fired at each target; it can hit only enemies.' })
     projectilePrefab: Prefab | null = null;
+
+    @property({ type: Enum(ShotSound), tooltip: 'Sound played when this weapon launches a projectile.' })
+    shotSound = ShotSound.SmallLaser;
 
     private config: AutoShootConfig | null = null;
     private model: PlayerAutoShootModel | null = null;
@@ -57,7 +61,7 @@ export class PlayerAutoShoot extends Component implements PrewarmsSpawns {
         // The player is a direct child of the floor, so its local position is floor-local.
         const origin = { x: this.node.position.x, y: this.node.position.y };
         for (const direction of this.model.update(deltaSeconds, origin, this.context.getTargets())) {
-            this.context.fireProjectile(this.projectilePrefab, this.config.projectile, origin, direction);
+            this.context.fireProjectile(this.projectilePrefab, this.config.projectile, origin, direction, this.shotSound);
         }
     }
 }

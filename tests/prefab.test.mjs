@@ -316,7 +316,7 @@ for (const [name, title] of [['SurvivedPopup', 'SURVIVED'], ['GameOverPopup', 'G
     });
 }
 
-// Values that moved to the gameplay config files in assets/config, by the component that used to serialize them.
+// Values that moved to the gameplay config files in assets/resources/config, by the component that used to serialize them.
 const MOVED_TO_GAMEPLAY_CONFIG = {
     'player/PlayerController': ['speedPixelsPerSecond', 'maxHealth'],
     'player/PlayerAutoShoot': ['rangePixels', 'intervalSeconds'],
@@ -353,7 +353,8 @@ test('game scene configures gameplay from the match, player and enemies files on
     assert.equal(world._name, 'World');
     assert.ok(world._components.some(ref => scene[ref.__id__] === source));
     for (const name of ['match', 'player', 'enemies']) {
-        assert.equal(source[`${name}Config`]?.__uuid__, readJson(`../assets/config/${name}.json.meta`).uuid, name);
+        assert.equal(source[`${name}Config`], undefined, name);
+        assert.ok(readJson(`../assets/resources/config/${name}.json.meta`).uuid);
     }
     assert.equal(scene[source.match.__id__].__type__, scriptType('match/MatchController'));
     assert.equal(scene[source.enemySpawner.__id__].__type__, scriptType('enemy/EnemySpawnController'));
@@ -362,7 +363,7 @@ test('game scene configures gameplay from the match, player and enemies files on
 
 test('the gameplay config has an entry for each enemy prefab the scene spawns, with a section for each behaviour it has', () => {
     const scene = readJson('../assets/scenes/game.scene');
-    const config = readJson('../assets/config/enemies.json');
+    const config = readJson('../assets/resources/config/enemies.json');
     const spawner = scene.find(entry => entry.__type__ === scriptType('enemy/EnemySpawnController'));
     const behaviors = {
         chase: 'enemy/behaviors/ChaseMovement',
@@ -391,6 +392,23 @@ const labelCacheModes = path => Object.fromEntries(readJson(path)
 test('HUD text that changes during play caches glyphs, and fixed HUD text caches as one image', () => {
     assert.deepEqual(labelCacheModes('../assets/scenes/game.scene'),
         { '100 / 100': LABEL_CACHE.CHAR, DASH: LABEL_CACHE.BITMAP, '1:00': LABEL_CACHE.CHAR });
+});
+
+test('the sound bank resolves every gameplay cue without scene clip references', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const audio = scene.find(entry => entry.__type__ === scriptType('audio/GameAudioController'));
+    assert.ok(audio?._enabled);
+    assert.equal(scene[audio.combat.__id__].__type__, scriptType('combat/CombatController'));
+    assert.equal(scene[audio.match.__id__].__type__, scriptType('match/MatchController'));
+    for (const cue of ['playerShot', 'enemyShot', 'dash', 'playerHurt', 'enemyHurt', 'enemyDestroyed', 'survived', 'defeated', 'confirm']) {
+        assert.equal(audio[cue], undefined);
+        const path = readJson('../assets/resources/config/sound-bank.json')[cue];
+        const bytes = readFileSync(new URL(`../assets/resources/${path}.ogg`, import.meta.url));
+        assert.equal(bytes.subarray(0, 4).toString(), 'OggS', cue);
+    }
+    const result = scene.find(entry => entry.__type__ === scriptType('ui/popups/MatchResultController'));
+    assert.equal(result.audio, undefined);
+    assert.equal(scene.some(entry => entry._name === 'AudioControls'), false, 'no HUD audio settings');
 });
 
 for (const popup of ['GameOverPopup', 'SurvivedPopup']) {

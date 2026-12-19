@@ -225,6 +225,9 @@
       },
       {
         "__id__": 29
+      },
+      {
+        "__id__": 92
       }
     ],
     "_prefab": null,
@@ -974,18 +977,6 @@
     },
     "_enabled": true,
     "__prefab": null,
-    "matchConfig": {
-      "__uuid__": "e2d9534d-a04a-42eb-92d3-79e0012f1b65",
-      "__expectedType__": "cc.JsonAsset"
-    },
-    "playerConfig": {
-      "__uuid__": "7bbef6a9-0636-4fc6-9cb2-72f89efdb93c",
-      "__expectedType__": "cc.JsonAsset"
-    },
-    "enemiesConfig": {
-      "__uuid__": "03b19aca-6354-4f4c-a782-95e0c00765e7",
-      "__expectedType__": "cc.JsonAsset"
-    },
     "match": {
       "__id__": 28
     },
@@ -2652,5 +2643,22 @@
     "_showWireframe": true,
     "_showConvex": false,
     "_data": null
+  },
+  {
+    "__type__": "7e1a6XS/SVA2IT2fXPmKv6E",
+    "_name": "",
+    "_objFlags": 0,
+    "node": {
+      "__id__": 5
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "combat": {
+      "__id__": 14
+    },
+    "match": {
+      "__id__": 28
+    },
+    "_id": "10de0fcc-fecd-4f0a-94ba-d5f3de40b429"
   }
 ]

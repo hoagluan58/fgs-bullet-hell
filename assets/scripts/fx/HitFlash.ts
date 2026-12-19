@@ -12,6 +12,8 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('HitFlash')
 @requireComponent(HealthController)
 export class HitFlash extends Component {
+    private unsubscribeDamaged: (() => void) | null = null;
+
     @property({ type: SpriteTint, tooltip: 'Sprite tint to flash, such as one on the art child. Leave empty to use the SpriteTint on this node.' })
     tint: SpriteTint | null = null;
 
@@ -26,7 +28,7 @@ export class HitFlash extends Component {
     onLoad(): void {
         this.tint ??= this.getComponent(SpriteTint);
         if (!this.tint) throw new Error(`HitFlash on "${this.node.name}" requires a SpriteTint, set as its tint or on its own node.`);
-        this.node.on(HealthController.DAMAGED, this.onDamaged, this);
+        this.unsubscribeDamaged = this.getComponent(HealthController)?.events.on(HealthController.DAMAGED, () => this.onDamaged()) ?? null;
     }
 
     // A pooled actor's lethal hit leaves the flash on; its next life starts untinted.
@@ -36,7 +38,7 @@ export class HitFlash extends Component {
     }
 
     onDestroy(): void {
-        this.node.off(HealthController.DAMAGED, this.onDamaged, this);
+        this.unsubscribeDamaged?.();
     }
 
     // Keeps running after the match ends, so a flash from the final hit still clears.
