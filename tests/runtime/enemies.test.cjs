@@ -506,6 +506,34 @@ const flyAll = (scene, seconds) => {
     for (const bullet of [...scene.bullets()]) bullet.getComponent(ProjectileController).lateUpdate(seconds);
 };
 
+test('the player target is shared while the player is unchanged and rebuilt once it moves or resizes', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    scene.player.setPosition(30, 40);
+    const first = scene.combat.getTarget();
+    assert.equal(scene.combat.getTarget(), first);
+    assert.ok(Object.isFrozen(first) && Object.isFrozen(first.position));
+    scene.player.setPosition(31, 40);
+    const moved = scene.combat.getTarget();
+    assert.notEqual(moved, first);
+    assert.deepEqual(moved.position, { x: 31, y: 40 });
+    assert.deepEqual(first.position, { x: 30, y: 40 }, 'an earlier snapshot keeps its values');
+    scene.player.getComponent(CombatBody).radiusPixels = 30;
+    assert.equal(scene.combat.getTarget().radius, 30);
+});
+
+test('enemy bullets test the player where it is now, not where an earlier query saw it', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    assert.deepEqual(scene.combat.getTarget().position, { x: 0, y: 0 });
+    scene.player.setPosition(0, 100);
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 100 }, { x: 1, y: 0 });
+    flyAll(scene, 1);
+    assert.equal(scene.health.currentHealth, 90, 'only the bullet on the player\'s new row hits');
+    assert.equal(scene.bullets().length, 1);
+});
+
 test('spawner reports only active, living enemies with copied floor-local positions', () => {
     const scene = arena(3);
     scene.combat.start();

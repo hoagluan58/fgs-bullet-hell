@@ -19,6 +19,7 @@ const { ccclass, property, requireComponent } = _decorator;
 const PREWARMED_PROJECTILES_PER_PREFAB = 16;
 // Created per effect prefab and parent before play: about one dash's afterimages, or a few overlapping sparks.
 const PREWARMED_EFFECTS_PER_PREFAB = 8;
+const NO_TARGETS: readonly CombatTarget[] = Object.freeze([]);
 
 /**
  * Scene composition root: supplies target access and projectile creation to enemy behaviors and the player.
@@ -46,6 +47,9 @@ export class CombatController extends Component implements CombatContext {
     private enemyProjectiles: ProjectileContext | null = null;
     private disposed = false;
     private isHalted = false;
+    /** The last player snapshot getTarget built, and the one-element list enemy projectiles receive. */
+    private playerTarget: CombatTarget | null = null;
+    private playerTargets: readonly CombatTarget[] = NO_TARGETS;
 
     // start runs after scene onLoad callbacks have initialized the player's health.
     start(): void {
@@ -77,7 +81,7 @@ export class CombatController extends Component implements CombatContext {
             const target = this.getTarget();
             // An intangible player is left out so bullets fly through instead of being absorbed.
             // getTarget() still reports the player, so enemies keep chasing and aiming.
-            return target && !this.playerBody?.isIntangible ? [target] : [];
+            return target && !this.playerBody?.isIntangible ? this.playerTargets : NO_TARGETS;
         } };
         const playerProjectiles: ProjectileContext = {
             bounds, get halted() { return isHalted(); }, getTargets: () => this.disposed ? [] : spawner.getLivingTargets(),
@@ -113,7 +117,7 @@ export class CombatController extends Component implements CombatContext {
             || !this.playerHealth || this.playerHealth.isDead || !this.playerBody || !this.floor) return null;
         // The player is a direct child of the floor, checked at start, so its local position is floor-local.
         const { position } = this.player;
-        return { position: { x: position.x, y: position.y }, radius: this.playerBody.radiusPixels, health: this.playerHealth };
+        return this.playerSnapshot(position.x, position.y, this.playerBody.radiusPixels, this.playerHealth);
     }
 
     /** Enemy shots; they can hit only the player. */
@@ -128,6 +132,22 @@ export class CombatController extends Component implements CombatContext {
         if (this.disposed || this.isHalted || !this.projectiles) return;
         this.projectiles.spawn(prefab, projectile, position, direction, targets);
         this.events.emit(CombatController.SHOT_FIRED, shotSound);
+    }
+
+    /**
+     * Every enemy behavior and enemy bullet asks for the player each frame, so one frozen snapshot is shared until
+     * the player moves or changes. A per-frame cache would not do: enemies may update before the player has moved.
+     * Exact float comparison is intended, as it only tests whether the copy still equals the live values.
+     */
+    private playerSnapshot(x: number, y: number, radius: number, health: HealthController): CombatTarget {
+        const cached = this.playerTarget;
+        if (cached && cached.position.x === x && cached.position.y === y && cached.radius === radius && cached.health === health) {
+            return cached;
+        }
+        const snapshot: CombatTarget = Object.freeze({ position: Object.freeze({ x, y }), radius, health });
+        this.playerTarget = snapshot;
+        this.playerTargets = Object.freeze([snapshot]);
+        return snapshot;
     }
 
     // Creates the enemies, projectiles and effects of the coming fight now, while nothing is moving yet.
