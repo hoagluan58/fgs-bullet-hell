@@ -19,6 +19,8 @@ export interface MatchConfig {
 export interface EnemySpawnerConfig {
     readonly intervalSeconds: number;
     readonly maxEnemies: number;
+    /** The closest a new enemy's center may be placed to the player's center. */
+    readonly minPlayerDistancePixels: number;
 }
 
 export interface ProjectileConfig {
@@ -117,6 +119,7 @@ export function readGameplayConfig(files: GameplayConfigFiles): GameplayConfig {
         enemySpawner: Object.freeze({
             intervalSeconds: requireNumber(spawner, 'intervalSeconds', SECONDS),
             maxEnemies: requireInteger(spawner, 'maxEnemies', { min: 0 }),
+            minPlayerDistancePixels: requireNumber(spawner, 'minPlayerDistancePixels', { min: 0 }),
         }),
         player: readPlayer(checkVersion(files.player)),
         enemies: new Map(prefabs.keys().map(name => [name, readEnemy(name, prefabs.section(name))])),

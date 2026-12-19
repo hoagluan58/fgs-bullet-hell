@@ -3,6 +3,7 @@
   "survivalSeconds": 60,
   "enemySpawner": {
     "intervalSeconds": 1.33,
-    "maxEnemies": 15
+    "maxEnemies": 15,
+    "minPlayerDistancePixels": 150
   }
 }

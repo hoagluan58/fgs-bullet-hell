@@ -38,8 +38,8 @@ test('swept hits cover crossings, tangents, initial overlap and zero-length segm
 
 test('chasing has constant cardinal and diagonal speed without mutating positions', () => {
     const model = new ChaseModel(60);
-    const cardinal = model.move(origin, { x: 90, y: 0 }, 0.5, bounds, 16);
-    const diagonal = model.move(origin, { x: 90, y: 90 }, 0.5, bounds, 16);
+    const cardinal = model.move(origin, { x: 90, y: 0 }, 0.5, bounds, 16, 0);
+    const diagonal = model.move(origin, { x: 90, y: 90 }, 0.5, bounds, 16, 0);
     near(Math.hypot(cardinal.x, cardinal.y), 30);
     near(Math.hypot(diagonal.x, diagonal.y), 30);
     assert.deepEqual(origin, { x: 0, y: 0 });
@@ -48,14 +48,33 @@ test('chasing has constant cardinal and diagonal speed without mutating position
 test('chasing is independent of update frequency and cannot overshoot the target or walls', () => {
     const model = new ChaseModel(60);
     let position = origin;
-    for (let i = 0; i < 30; i++) position = model.move(position, { x: 90, y: 90 }, 1 / 60, bounds, 16);
-    const expected = model.move(origin, { x: 90, y: 90 }, 0.5, bounds, 16);
+    for (let i = 0; i < 30; i++) position = model.move(position, { x: 90, y: 90 }, 1 / 60, bounds, 16, 0);
+    const expected = model.move(origin, { x: 90, y: 90 }, 0.5, bounds, 16, 0);
     near(position.x, expected.x); near(position.y, expected.y);
-    assert.deepEqual(model.move(origin, { x: 1, y: 0 }, 10, bounds, 16), { x: 1, y: 0 });
-    assert.deepEqual(model.move(origin, { x: 500, y: 500 }, 100, bounds, 16), { x: 84, y: 84 });
-    assert.deepEqual(model.move(origin, origin, 1, bounds, 16), origin);
-    for (const dt of [-1, NaN, Infinity]) assert.deepEqual(model.move(origin, { x: 50, y: 0 }, dt, bounds, 16), origin);
+    assert.deepEqual(model.move(origin, { x: 1, y: 0 }, 10, bounds, 16, 0), { x: 1, y: 0 });
+    assert.deepEqual(model.move(origin, { x: 500, y: 500 }, 100, bounds, 16, 0), { x: 84, y: 84 });
+    assert.deepEqual(model.move(origin, origin, 1, bounds, 16, 0), origin);
+    for (const dt of [-1, NaN, Infinity]) assert.deepEqual(model.move(origin, { x: 50, y: 0 }, dt, bounds, 16, 0), origin);
     for (const speed of [-1, NaN, Infinity]) assert.throws(() => new ChaseModel(speed), /speed/);
+});
+
+test('chasing stops at the stop distance from the target instead of reaching its center', () => {
+    const model = new ChaseModel(60);
+    assert.deepEqual(model.move(origin, { x: 90, y: 0 }, 10, bounds, 16, 40), { x: 50, y: 0 });
+    const diagonal = model.move(origin, { x: 60, y: 80 }, 10, bounds, 16, 40);
+    near(Math.hypot(60 - diagonal.x, 80 - diagonal.y), 40);
+    assert.deepEqual(model.move(origin, { x: 90, y: 0 }, 0.5, bounds, 16, 40), { x: 30, y: 0 }, 'full speed while far');
+});
+
+test('a chaser already within the stop distance holds still rather than backing away', () => {
+    const model = new ChaseModel(60);
+    assert.deepEqual(model.move(origin, { x: 40, y: 0 }, 1, bounds, 16, 40), origin);
+    assert.deepEqual(model.move(origin, { x: 10, y: 0 }, 1, bounds, 16, 40), origin);
+});
+
+test('an invalid chase stop distance fails early', () => {
+    const model = new ChaseModel(60);
+    for (const stop of [-1, NaN, Infinity]) assert.throws(() => model.move(origin, { x: 90, y: 0 }, 1, bounds, 16, stop), /stop distance/);
 });
 
 test('contact damage hits immediately and repeats only after its cooldown', () => {

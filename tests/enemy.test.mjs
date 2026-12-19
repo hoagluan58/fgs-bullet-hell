@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { EnemySpawnModel } from '../assets/scripts/enemy/EnemySpawnModel.ts';
-import { RandomEnemySpawnRule } from '../assets/scripts/enemy/EnemySpawnRule.ts';
+import { PlayerClearanceSpawnRule, RandomEnemySpawnRule } from '../assets/scripts/enemy/EnemySpawnRule.ts';
+import { RandomEnemyTypeSpawnRule } from '../assets/scripts/enemy/RandomEnemyTypeSpawnRule.ts';
 
 const bounds = { left: -432, right: 432, bottom: -224, top: 224 };
 const createSpawner = (limit = 20) => new EnemySpawnModel(bounds,
@@ -99,4 +100,49 @@ test('game scene enables the spawner on the floor and leaves its population limi
     assert.ok(spawner?._enabled);
     assert.equal(scene[spawner.node.__id__], floor);
     assert.equal('intervalSeconds' in spawner || 'maxEnemies' in spawner, false);
+});
+
+// A rule that returns the given picks in order and counts how many were asked for.
+const scriptedRule = picks => ({ calls: 0, pickPosition() { return picks[this.calls++]; } });
+
+test('a pick too close to the player is redone until one is far enough away', () => {
+    const inner = scriptedRule([{ x: 10, y: 0 }, { x: 0, y: 149 }, { x: 150, y: 0 }, { x: 300, y: 0 }]);
+    const rule = new PlayerClearanceSpawnRule(inner, 150, () => ({ x: 0, y: 0 }));
+    assert.deepEqual(rule.pickPosition(bounds), { x: 150, y: 0 });
+    assert.equal(inner.calls, 3);
+});
+
+test('without a player the first pick is used as is', () => {
+    const inner = scriptedRule([{ x: 0, y: 0 }, { x: 300, y: 0 }]);
+    const rule = new PlayerClearanceSpawnRule(inner, 150, () => null);
+    assert.deepEqual(rule.pickPosition(bounds), { x: 0, y: 0 });
+    assert.equal(inner.calls, 1);
+});
+
+test('when no pick clears the player the farthest of a bounded number is used', () => {
+    const picks = Array.from({ length: 20 }, (_, i) => ({ x: i === 5 ? 90 : i, y: 0 }));
+    const inner = scriptedRule(picks);
+    const rule = new PlayerClearanceSpawnRule(inner, 150, () => ({ x: 0, y: 0 }));
+    assert.deepEqual(rule.pickPosition(bounds), { x: 90, y: 0 });
+    assert.equal(inner.calls, 8);
+});
+
+test('seeded random spawns never land within the clearance of a player at the center or in a corner', () => {
+    let seed = 1;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+    const floor = { left: -448, right: 448, bottom: -240, top: 240 };
+    for (const player of [{ x: 0, y: 0 }, { x: -420, y: 210 }]) {
+        const rule = new PlayerClearanceSpawnRule(new RandomEnemyTypeSpawnRule([{ width: 32, height: 32 }], random),
+            150, () => player);
+        for (let i = 0; i < 10000; i++) {
+            const { x, y } = rule.pickPosition(floor);
+            assert.ok(Math.hypot(x - player.x, y - player.y) >= 150, `spawn ${i} at ${x},${y}`);
+        }
+    }
+});
+
+test('an invalid clearance from the player fails early', () => {
+    for (const distance of [-1, NaN, Infinity]) {
+        assert.throws(() => new PlayerClearanceSpawnRule(new RandomEnemySpawnRule(), distance, () => null), /distance from the player/);
+    }
 });

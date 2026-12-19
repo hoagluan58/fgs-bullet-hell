@@ -16,6 +16,7 @@ const read = (data, report) => readGameplayConfig(sections(data, report));
 /** Every required value, as a path that starts with its file's name. */
 const REQUIRED_PATHS = [
     'match.survivalSeconds', 'match.enemySpawner.intervalSeconds', 'match.enemySpawner.maxEnemies',
+    'match.enemySpawner.minPlayerDistancePixels',
     'player.speedPixelsPerSecond', 'player.maxHealth',
     'player.autoShoot.rangePixels', 'player.autoShoot.intervalSeconds',
     'player.autoShoot.projectile.speedPixelsPerSecond', 'player.autoShoot.projectile.damage',
@@ -43,7 +44,7 @@ test('the shipped files read into the values the game was tuned with', () => {
     const projectile = { speedPixelsPerSecond: 240, damage: 10, lifetimeSeconds: 5 };
     assert.deepEqual(read(shipped()), {
         match: { survivalSeconds: 60 },
-        enemySpawner: { intervalSeconds: 1.33, maxEnemies: 15 },
+        enemySpawner: { intervalSeconds: 1.33, maxEnemies: 15, minPlayerDistancePixels: 150 },
         player: {
             speedPixelsPerSecond: 240,
             maxHealth: 100,
@@ -79,6 +80,7 @@ for (const [path, value] of [
     ['match.survivalSeconds', 0],
     ['match.enemySpawner.maxEnemies', -1],
     ['match.enemySpawner.maxEnemies', 2.5],
+    ['match.enemySpawner.minPlayerDistancePixels', -1],
     ['player.maxHealth', 0],
     ['player.speedPixelsPerSecond', -1],
     ['player.autoShoot.projectile.damage', 1.5],

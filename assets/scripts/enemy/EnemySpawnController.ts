@@ -10,6 +10,7 @@ import { prewarmSpawnsOf } from '../combat/SpawnPrewarm';
 import type { SpawnPrewarmer } from '../combat/SpawnPrewarm';
 import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
 import type { EnemyConfig, EnemySpawnerConfig } from '../config/GameplayConfig';
+import { PlayerClearanceSpawnRule } from './EnemySpawnRule';
 import { RandomEnemyTypeSpawnRule } from './RandomEnemyTypeSpawnRule';
 import type { EnemySpawnPosition } from './RandomEnemyTypeSpawnRule';
 
@@ -91,7 +92,10 @@ export class EnemySpawnController extends Component {
             right: floor.width * (1 - floor.anchorX),
             bottom: -floor.height * floor.anchorY,
             top: floor.height * (1 - floor.anchorY),
-        }, new RandomEnemyTypeSpawnRule(footprints), this.config.intervalSeconds, this.config.maxEnemies);
+        }, new PlayerClearanceSpawnRule(new RandomEnemyTypeSpawnRule(footprints), this.config.minPlayerDistancePixels,
+            // The target is the player in floor-local pixels, the same space as these bounds.
+            () => this.context?.getTarget()?.position ?? null),
+        this.config.intervalSeconds, this.config.maxEnemies);
         // No more than maxEnemies are ever alive, so no prefab ever has more than that many idle.
         const maxIdle = this.config.maxEnemies;
         this.pools = this.enemyPrefabs.map(prefab => new PoolService(prefab, { maxIdle }));

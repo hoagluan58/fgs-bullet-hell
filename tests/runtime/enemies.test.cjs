@@ -244,7 +244,7 @@ const enemyConfig = name => Object.freeze({
     singleShot: { intervalSeconds: 2, projectile: PROJECTILE },
 });
 const enemyConfigs = (...names) => new Map(names.map(name => [name, enemyConfig(name)]));
-const spawnerConfig = maxEnemies => Object.freeze({ intervalSeconds: 1, maxEnemies });
+const spawnerConfig = (maxEnemies, minPlayerDistancePixels = 0) => Object.freeze({ intervalSeconds: 1, maxEnemies, minPlayerDistancePixels });
 // Instances are named after the prefab, so tests can tell which prefab each shot used.
 const bulletPrefab = name => new Prefab(name, () => {
     const node = new Node(name); node.addComponent(CombatBody).radiusPixels = 4;
@@ -281,18 +281,34 @@ function enemy(context, behaviors, config = enemyConfig('Enemy')) {
 
 test('chaser moves, applies contact damage on cooldown, and stops after player death', () => {
     const player = target();
-    const node = enemy(player.context, [ChaseMovement, ContactDamage]); node.setPosition(50, 0);
+    const node = enemy(player.context, [ChaseMovement, ContactDamage]); node.setPosition(100, 0);
     node.getComponent(ChaseMovement).update(0.2);
-    assert.equal(node.position.x, 30);
+    assert.equal(node.position.x, 80);
     const contact = node.getComponent(ContactDamage);
+    contact.lateUpdate(0.2);
+    assert.equal(player.health.currentHealth, 100, 'no contact while apart');
+    node.getComponent(ChaseMovement).update(1);
     contact.lateUpdate(0); contact.lateUpdate(0.5);
     assert.equal(player.health.currentHealth, 90);
     contact.lateUpdate(0.5);
     assert.equal(player.health.currentHealth, 80);
+    const restingX = node.position.x;
     player.health.takeDamage(80);
     node.getComponent(ChaseMovement).update(1); contact.lateUpdate(1);
-    assert.equal(node.position.x, 30);
+    assert.equal(node.position.x, restingX);
     assert.equal(player.health.currentHealth, 0);
+});
+
+test('a chaser stops where its body touches the player and keeps dealing contact damage there', () => {
+    const player = target();
+    const node = enemy(player.context, [ChaseMovement, ContactDamage]); node.setPosition(130, 90);
+    const chase = node.getComponent(ChaseMovement);
+    const contact = node.getComponent(ContactDamage);
+    // About 158 px away at 100 px/s, so contact starts near 1.2 s: two hits in three seconds.
+    for (let frame = 0; frame < 180; frame++) { chase.update(1 / 60); contact.lateUpdate(1 / 60); }
+    const distance = Math.hypot(node.position.x, node.position.y);
+    assert.ok(distance >= 39.9 && distance <= 40, `center distance ${distance} is the 16 + 24 px radii`);
+    assert.equal(player.health.currentHealth, 80, 'one hit per second once in contact');
 });
 
 test('stationary shooter waits for its interval and captures a new direction for each shot', () => {
@@ -450,7 +466,7 @@ function addPlayerVisuals(player) {
     for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onLoad();
     for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onEnable?.();
 }
-function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE, decorateEnemy = () => {} } = {}) {
+function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE, decorateEnemy = () => {}, minPlayerDistancePixels = 0 } = {}) {
     const floor = new Node('Floor'); floor.setPosition(400, 200);
     floor.addComponent(UITransform);
     const spawner = floor.addComponent(EnemySpawnController);
@@ -463,7 +479,7 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE, decora
         return node;
     };
     spawner.enemyPrefabs = [new Prefab('Enemy', createEnemy)];
-    spawner.configure(spawnerConfig(maxEnemies), enemyConfigs('Enemy'));
+    spawner.configure(spawnerConfig(maxEnemies, minPlayerDistancePixels), enemyConfigs('Enemy'));
     const player = new Node('Player'); player.parent = floor;
     const health = player.addComponent(HealthController);
     player.addComponent(CombatBody).radiusPixels = 24;
@@ -869,6 +885,23 @@ test('halted combat reports no target, creates no projectiles, and tolerates a s
     assert.equal(scene.combat.getTarget(), null);
     scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 0 }, { x: 1, y: 0 });
     assert.equal(scene.bullets().length, 0);
+});
+
+test('the spawner places every new enemy at least its clearance away from the player', t => {
+    let seed = 1;
+    t.mock.method(Math, 'random', () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const scene = arena(15, { minPlayerDistancePixels: 150 });
+    scene.player.setPosition(-300, 100);
+    scene.combat.start();
+    for (let wave = 0; wave < 20; wave++) {
+        scene.spawner.update(100);
+        assert.equal(scene.enemies().length, 15);
+        for (const enemy of scene.enemies()) {
+            const distance = Math.hypot(enemy.position.x + 300, enemy.position.y - 100);
+            assert.ok(distance >= 150, `enemy at ${enemy.position.x},${enemy.position.y} is ${distance} px from the player`);
+            enemy.getComponent(HealthController).takeDamage(30);
+        }
+    }
 });
 
 test('a halted chaser neither moves nor deals contact damage', () => {
