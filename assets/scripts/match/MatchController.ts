@@ -2,6 +2,8 @@ import { _decorator, Component, director, error, isValid, Node } from 'cc';
 import { EventService } from '../../framework/services/event/EventService';
 import { SceneService } from '../../framework/services/scene/SceneService';
 import { CombatController } from '../combat/CombatController';
+import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
+import type { MatchConfig } from '../config/GameplayConfig';
 import { HealthController } from '../combat/HealthController';
 import { PlayerController } from '../player/PlayerController';
 import { MatchModel } from './MatchModel';
@@ -25,9 +27,6 @@ interface MatchEvents {
 // Runs before every gameplay update, so a frame on which time runs out ends the match before any movement or damage.
 @executionOrder(-1)
 export class MatchController extends Component {
-    @property({ min: 0.01, tooltip: 'Seconds the player must survive to win.' })
-    survivalSeconds = 60;
-
     @property(CombatController)
     combat: CombatController | null = null;
 
@@ -36,6 +35,7 @@ export class MatchController extends Component {
     @property(Node)
     player: Node | null = null;
 
+    private config: MatchConfig | null = null;
     private model: MatchModel | null = null;
     private playerController: PlayerController | null = null;
     private matchResult: MatchResult | null = null;
@@ -45,8 +45,14 @@ export class MatchController extends Component {
     /** Null while the match is running. */
     get result(): MatchResult | null { return this.matchResult; }
 
-    /** Seconds left to survive: the full survival time before load, and frozen once the match ends. */
-    get remainingSeconds(): number { return this.model?.remainingSeconds ?? this.survivalSeconds; }
+    /** Seconds left to survive: the full survival time before load (0 before configure), and frozen once the match ends. */
+    get remainingSeconds(): number { return this.model?.remainingSeconds ?? this.config?.survivalSeconds ?? 0; }
+
+    /** Called once by GameplayConfigSource, before this component loads. */
+    configure(config: MatchConfig): void {
+        if (this.config) throw alreadyConfigured('MatchController', this.node.name);
+        this.config = config;
+    }
 
     /** Calls the listener once when the match ends. Returns a function that unsubscribes. */
     onEnded(listener: (result: MatchResult) => void): () => void {
@@ -54,13 +60,14 @@ export class MatchController extends Component {
     }
 
     onLoad(): void {
+        if (!this.config) throw notConfigured('MatchController', this.node.name);
         const player = this.player;
         const playerController = player?.getComponent(PlayerController) ?? null;
         if (!this.combat) throw new Error(`MatchController on "${this.node.name}" is missing its combat reference.`);
         if (!player || !playerController) {
             throw new Error(`MatchController on "${this.node.name}" is missing its player with PlayerController reference.`);
         }
-        this.model = new MatchModel(this.survivalSeconds);
+        this.model = new MatchModel(this.config.survivalSeconds);
         this.playerController = playerController;
         player.on(HealthController.DIED, this.onPlayerDied, this);
     }

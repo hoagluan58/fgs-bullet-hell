@@ -3,6 +3,8 @@ import { InputService } from '../../../framework/services/input/InputService';
 import { CombatBody } from '../../combat/CombatBody';
 import type { Point } from '../../combat/CombatGeometry';
 import { HealthController } from '../../combat/HealthController';
+import { alreadyConfigured, notConfigured } from '../../config/GameplayConfig';
+import type { DashConfig } from '../../config/GameplayConfig';
 import { PlayerAbility } from './PlayerAbility';
 import type { MovementIntent } from './PlayerAbility';
 import { PlayerDashModel } from './PlayerDashModel';
@@ -29,15 +31,7 @@ export class PlayerDash extends PlayerAbility {
     @property({ type: Enum(KeyCode), tooltip: 'Key that starts a dash.' })
     key = KeyCode.SPACE;
 
-    @property({ min: 1, tooltip: 'Dash speed in pixels per second. Distance is speed × duration.' })
-    speedPixelsPerSecond = 960;
-
-    @property({ min: 0.01, tooltip: 'Seconds a dash lasts; the player is invulnerable and intangible for this time.' })
-    durationSeconds = 0.15;
-
-    @property({ min: 0.01, tooltip: 'Seconds after a dash ends before the next one.' })
-    cooldownSeconds = 1;
-
+    private config: DashConfig | null = null;
     private model: PlayerDashModel | null = null;
     private controls: InputService<'dash'> | null = null;
     private health: HealthController | null = null;
@@ -47,11 +41,19 @@ export class PlayerDash extends PlayerAbility {
     /** 0 while dashing and as the cooldown starts, rising to 1 when a dash is ready. 1 before load. */
     get readiness(): number { return this.model?.readiness ?? 1; }
 
+    /** Called once by GameplayConfigSource, before this component loads. The key stays an Inspector property. */
+    configure(config: DashConfig): void {
+        if (this.config) throw alreadyConfigured('PlayerDash', this.node.name);
+        this.config = config;
+    }
+
     onLoad(): void {
+        if (!this.config) throw notConfigured('PlayerDash', this.node.name);
         this.health = this.getComponent(HealthController);
         this.body = this.getComponent(CombatBody);
         if (!this.health || !this.body) throw new Error('PlayerDash requires HealthController and CombatBody.');
-        this.model = new PlayerDashModel(this.speedPixelsPerSecond, this.durationSeconds, this.cooldownSeconds);
+        const { speedPixelsPerSecond, durationSeconds, cooldownSeconds } = this.config;
+        this.model = new PlayerDashModel(speedPixelsPerSecond, durationSeconds, cooldownSeconds);
         // Built here because the key comes from the Inspector, which is applied after construction.
         this.controls = new InputService({ dash: [this.key] });
     }

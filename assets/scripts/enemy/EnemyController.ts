@@ -1,23 +1,36 @@
 import { _decorator, Component } from 'cc';
 import { HealthController } from '../combat/HealthController';
 import type { CombatContext } from '../combat/CombatContext';
+import type { EnemyBehaviorConfigs, EnemyBehaviorKey, EnemyConfig } from '../config/GameplayConfig';
 
-const { ccclass, property, requireComponent } = _decorator;
+const { ccclass, requireComponent } = _decorator;
 
 /** Owns enemy lifetime; spawning and future attack behaviors remain separate. */
 @ccclass('EnemyController')
 @requireComponent(HealthController)
 export class EnemyController extends Component {
-    @property({ min: 1, step: 1, tooltip: 'Starting and maximum enemy hit points.' })
-    maxHealth = 30;
-
     private context: CombatContext | null = null;
+    private enemyConfig: EnemyConfig | null = null;
     private health: HealthController | null = null;
 
-    /** Supply scene dependencies before activating the instantiated prefab. */
-    initialize(context: CombatContext): void {
+    /** Supply scene dependencies and this prefab's gameplay config before activating the instantiated prefab. */
+    initialize(context: CombatContext, config: EnemyConfig): void {
         if (this.context) throw new Error('Enemy combat context is already initialized.');
         this.context = context;
+        this.enemyConfig = config;
+    }
+
+    /**
+     * One behaviour's section of this enemy's config. Behaviours call it from onLoad, which runs after initialize.
+     * Throws naming the enemy when it was not initialized or its config lacks the section.
+     */
+    behaviorConfig<Key extends EnemyBehaviorKey>(key: Key, behavior: string): EnemyBehaviorConfigs[Key] {
+        if (!this.enemyConfig) throw new Error(`${behavior} on "${this.node.name}" requires EnemyController to be initialized first.`);
+        const section: EnemyBehaviorConfigs[Key] | null = this.enemyConfig[key];
+        if (!section) {
+            throw new Error(`Enemy "${this.enemyConfig.name}" has ${behavior} but enemies.json has no prefabs.${this.enemyConfig.name}.${key}.`);
+        }
+        return section;
     }
 
     /** Null before initialization and once combat is halted. Behaviors must do nothing while it is null. */
@@ -27,7 +40,8 @@ export class EnemyController extends Component {
     onLoad(): void {
         const health = this.getComponent(HealthController);
         if (!health) throw new Error('Enemy requires HealthController on its prefab root.');
-        health.initialize(this.maxHealth);
+        if (!this.enemyConfig) throw new Error(`Enemy "${this.node.name}" must be initialized with its gameplay config before activation.`);
+        health.initialize(this.enemyConfig.maxHealth);
         this.health = health;
         this.node.on(HealthController.DIED, this.onDied, this);
     }

@@ -2,6 +2,7 @@ import { instantiate, Node, Prefab } from 'cc';
 import { CombatBody } from '../combat/CombatBody';
 import type { ProjectileContext } from '../combat/CombatContext';
 import type { Point } from '../combat/CombatGeometry';
+import type { ProjectileConfig } from '../config/GameplayConfig';
 import { ProjectileController } from './ProjectileController';
 
 /**
@@ -22,8 +23,8 @@ export class ProjectileSpawner {
         }
     }
 
-    /** Instantiates prefab, launches it from position along direction and adds it to the container. */
-    spawn(prefab: Prefab, position: Point, direction: Point, context: ProjectileContext): void {
+    /** Instantiates prefab, launches it with config from position along direction and adds it to the container. */
+    spawn(prefab: Prefab, config: ProjectileConfig, position: Point, direction: Point, context: ProjectileContext): void {
         const projectile = instantiate(prefab);
         projectile.active = false;
         const controller = projectile.getComponent(ProjectileController);
@@ -32,7 +33,7 @@ export class ProjectileSpawner {
             throw new Error(`Projectile prefab "${prefab.name}" requires ProjectileController on its root.`);
         }
         try {
-            controller.initialize(position, direction, context);
+            controller.initialize(position, direction, context, config);
             projectile.parent = this.container;
             projectile.active = true;
         } catch (error) {

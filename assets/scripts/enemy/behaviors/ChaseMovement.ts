@@ -3,15 +3,12 @@ import { CombatBody } from '../../combat/CombatBody';
 import { EnemyController } from '../EnemyController';
 import { ChaseModel } from '../ChaseModel';
 
-const { ccclass, property, requireComponent } = _decorator;
+const { ccclass, requireComponent } = _decorator;
 
 /** The sole position writer on a chasing enemy. Attach separately from attacks. */
 @ccclass('ChaseMovement')
 @requireComponent([EnemyController, CombatBody])
 export class ChaseMovement extends Component {
-    @property({ min: 0, tooltip: 'Chase speed in floor-local pixels per second.' })
-    speedPixelsPerSecond = 100;
-
     private actor: EnemyController | null = null;
     private body: CombatBody | null = null;
     private model: ChaseModel | null = null;
@@ -20,7 +17,7 @@ export class ChaseMovement extends Component {
         this.actor = this.getComponent(EnemyController);
         this.body = this.getComponent(CombatBody);
         if (!this.actor || !this.body) throw new Error('ChaseMovement requires EnemyController and CombatBody.');
-        this.model = new ChaseModel(this.speedPixelsPerSecond);
+        this.model = new ChaseModel(this.actor.behaviorConfig('chase', 'ChaseMovement').speedPixelsPerSecond);
     }
 
     update(deltaSeconds: number): void {

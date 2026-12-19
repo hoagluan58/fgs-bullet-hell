@@ -179,9 +179,7 @@
     "__prefab": {
       "__id__": 10
     },
-    "speedPixelsPerSecond": 240,
-    "_id": "",
-    "maxHealth": 100
+    "_id": ""
   },
   {
     "__type__": "e87faOis/xOK7R+EjrXZP9w",
@@ -255,8 +253,6 @@
     "__prefab": {
       "__id__": 16
     },
-    "rangePixels": 300,
-    "intervalSeconds": 0.5,
     "projectilePrefab": {
       "__uuid__": "88766455-8dc6-44ae-8eb5-a2b5d63840d0",
       "__expectedType__": "cc.Prefab"
@@ -279,9 +275,6 @@
       "__id__": 18
     },
     "key": 32,
-    "speedPixelsPerSecond": 960,
-    "durationSeconds": 0.15,
-    "cooldownSeconds": 1,
     "_id": ""
   },
   {

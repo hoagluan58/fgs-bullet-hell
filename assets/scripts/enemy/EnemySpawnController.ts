@@ -4,6 +4,8 @@ import { EnemyController } from './EnemyController';
 import { CombatBody } from '../combat/CombatBody';
 import { HealthController } from '../combat/HealthController';
 import type { CombatContext, CombatTarget } from '../combat/CombatContext';
+import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
+import type { EnemyConfig, EnemySpawnerConfig } from '../config/GameplayConfig';
 import { RandomEnemyTypeSpawnRule } from './RandomEnemyTypeSpawnRule';
 import type { EnemySpawnPosition } from './RandomEnemyTypeSpawnRule';
 
@@ -12,15 +14,13 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('EnemySpawnController')
 @requireComponent(UITransform)
 export class EnemySpawnController extends Component {
-    @property({ min: 0.01, tooltip: 'Seconds between enemy spawns.' })
-    intervalSeconds = 1;
-
-    @property({ min: 0, step: 1, tooltip: 'Maximum number of spawned enemies on the floor.' })
-    maxEnemies = 20;
-
     @property([Prefab])
     enemyPrefabs: Prefab[] = [];
 
+    private config: EnemySpawnerConfig | null = null;
+    private enemyConfigs: ReadonlyMap<string, EnemyConfig> | null = null;
+    /** Each enemy prefab's config, in enemyPrefabs order. */
+    private prefabConfigs: readonly EnemyConfig[] = [];
     private model: EnemySpawnModel<EnemySpawnPosition> | null = null;
     private enemies: Node | null = null;
     private context: CombatContext | null = null;
@@ -30,7 +30,16 @@ export class EnemySpawnController extends Component {
         this.context = context;
     }
 
+    /** Called once by GameplayConfigSource, before this component loads. Enemy configs are keyed by prefab name. */
+    configure(config: EnemySpawnerConfig, enemies: ReadonlyMap<string, EnemyConfig>): void {
+        if (this.config) throw alreadyConfigured('EnemySpawnController', this.node.name);
+        this.config = config;
+        this.enemyConfigs = enemies;
+    }
+
     onLoad(): void {
+        const enemyConfigs = this.enemyConfigs;
+        if (!this.config || !enemyConfigs) throw notConfigured('EnemySpawnController', this.node.name);
         const floor = this.getComponent(UITransform);
         if (!floor || this.enemyPrefabs.length === 0) throw new Error('Enemy spawner requires a floor UITransform and enemy prefabs.');
         const footprints = this.enemyPrefabs.map(prefab => {
@@ -50,12 +59,20 @@ export class EnemySpawnController extends Component {
             if (width > floor.width || height > floor.height) throw new Error(`Enemy prefab "${prefab.name}" does not fit the floor.`);
             return { width, height };
         });
+        // After the checks above, so every prefab here is present.
+        this.prefabConfigs = this.enemyPrefabs.map(prefab => {
+            const config = enemyConfigs.get(prefab.name);
+            if (!config) {
+                throw new Error(`Enemy prefab "${prefab.name}" has no entry under prefabs in enemies.json; it has: ${[...enemyConfigs.keys()].join(', ') || 'none'}.`);
+            }
+            return config;
+        });
         this.model = new EnemySpawnModel({
             left: -floor.width * floor.anchorX,
             right: floor.width * (1 - floor.anchorX),
             bottom: -floor.height * floor.anchorY,
             top: floor.height * (1 - floor.anchorY),
-        }, new RandomEnemyTypeSpawnRule(footprints), this.intervalSeconds, this.maxEnemies);
+        }, new RandomEnemyTypeSpawnRule(footprints), this.config.intervalSeconds, this.config.maxEnemies);
         this.enemies = new Node('Enemies');
         this.enemies.layer = this.node.layer;
         this.enemies.parent = this.node;
@@ -73,7 +90,7 @@ export class EnemySpawnController extends Component {
                 throw new Error('Instantiated enemy requires EnemyController.');
             }
             try {
-                controller.initialize(this.context);
+                controller.initialize(this.context, this.prefabConfigs[position.prefabIndex]);
                 enemy.setPosition(position.x, position.y, 0);
                 enemy.parent = this.enemies;
                 enemy.active = true;

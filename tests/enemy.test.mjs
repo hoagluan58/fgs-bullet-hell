@@ -88,7 +88,7 @@ test('negative or nonfinite delta time does not advance spawning', () => {
     assert.equal(spawner.update(0, 0).length, 1);
 });
 
-test('game scene enables the spawner on the floor with a bounded population', () => {
+test('game scene enables the spawner on the floor and leaves its population limits to the gameplay config', () => {
     const readJson = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
     const scene = readJson('../assets/scenes/game.scene');
     const floor = scene.find(entry => entry.__type__ === 'cc.Node' && entry._name === 'Floor');
@@ -98,6 +98,5 @@ test('game scene enables the spawner on the floor with a bounded population', ()
     const spawner = floor._components.map(ref => scene[ref.__id__]).find(entry => entry.__type__ === type);
     assert.ok(spawner?._enabled);
     assert.equal(scene[spawner.node.__id__], floor);
-    assert.equal(spawner.intervalSeconds, 1);
-    assert.equal(spawner.maxEnemies, 20);
+    assert.equal('intervalSeconds' in spawner || 'maxEnemies' in spawner, false);
 });

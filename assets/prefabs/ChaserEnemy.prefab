@@ -118,7 +118,6 @@
     "_name": "",
     "_objFlags": 0,
     "_enabled": true,
-    "maxHealth": 30,
     "_id": "",
     "node": {
       "__id__": 1
@@ -171,7 +170,6 @@
     "_name": "",
     "_objFlags": 0,
     "_enabled": true,
-    "speedPixelsPerSecond": 100,
     "_id": "",
     "node": {
       "__id__": 1
@@ -189,8 +187,6 @@
     "_name": "",
     "_objFlags": 0,
     "_enabled": true,
-    "damage": 10,
-    "intervalSeconds": 1,
     "_id": "",
     "node": {
       "__id__": 1

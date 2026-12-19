@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "speedPixelsPerSecond": 240,
+  "maxHealth": 100,
+  "autoShoot": {
+    "rangePixels": 300,
+    "intervalSeconds": 0.5,
+    "projectile": { "speedPixelsPerSecond": 240, "damage": 10, "lifetimeSeconds": 5 }
+  },
+  "dash": {
+    "speedPixelsPerSecond": 960,
+    "durationSeconds": 0.15,
+    "cooldownSeconds": 1
+  }
+}

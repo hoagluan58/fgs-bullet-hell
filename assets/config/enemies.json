@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "prefabs": {
+    "ChaserEnemy": {
+      "maxHealth": 30,
+      "chase": { "speedPixelsPerSecond": 100 },
+      "contactDamage": { "damage": 10, "intervalSeconds": 1 }
+    },
+    "ShooterEnemy": {
+      "maxHealth": 30,
+      "singleShot": {
+        "intervalSeconds": 2,
+        "projectile": { "speedPixelsPerSecond": 240, "damage": 10, "lifetimeSeconds": 5 }
+      }
+    }
+  }
+}

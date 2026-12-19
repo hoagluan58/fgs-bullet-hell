@@ -2,6 +2,8 @@ import { _decorator, Component, Prefab } from 'cc';
 import type { PlayerCombatContext } from '../combat/CombatContext';
 import { HealthController } from '../combat/HealthController';
 import { SingleShotPattern } from '../combat/shooting/SingleShotPattern';
+import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
+import type { AutoShootConfig } from '../config/GameplayConfig';
 import { NearestEnemySelector } from '../combat/targeting/NearestEnemySelector';
 import { ProjectileSpawner } from '../projectile/ProjectileSpawner';
 import { PlayerAutoShootModel } from './PlayerAutoShootModel';
@@ -12,15 +14,10 @@ const { ccclass, property, requireComponent } = _decorator;
 @ccclass('PlayerAutoShoot')
 @requireComponent(HealthController)
 export class PlayerAutoShoot extends Component {
-    @property({ min: 1, tooltip: 'Maximum center-to-center distance, in floor-local pixels, to acquire a target.' })
-    rangePixels = 300;
-
-    @property({ min: 0.01, tooltip: 'Seconds between shots, including the delay before the first shot.' })
-    intervalSeconds = 0.5;
-
     @property({ type: Prefab, tooltip: 'Projectile fired at each target; it can hit only enemies.' })
     projectilePrefab: Prefab | null = null;
 
+    private config: AutoShootConfig | null = null;
     private model: PlayerAutoShootModel | null = null;
     private health: HealthController | null = null;
     private context: PlayerCombatContext | null = null;
@@ -31,11 +28,18 @@ export class PlayerAutoShoot extends Component {
         this.context = context;
     }
 
+    /** Called once by GameplayConfigSource, before this component loads. */
+    configure(config: AutoShootConfig): void {
+        if (this.config) throw alreadyConfigured('PlayerAutoShoot', this.node.name);
+        this.config = config;
+    }
+
     onLoad(): void {
+        if (!this.config) throw notConfigured('PlayerAutoShoot', this.node.name);
         this.health = this.getComponent(HealthController);
         if (!this.health) throw new Error('PlayerAutoShoot requires HealthController.');
         ProjectileSpawner.validatePrefab(this.projectilePrefab, 'PlayerAutoShoot');
-        this.model = new PlayerAutoShootModel(this.rangePixels, this.intervalSeconds,
+        this.model = new PlayerAutoShootModel(this.config.rangePixels, this.config.intervalSeconds,
             new NearestEnemySelector(), new SingleShotPattern());
     }
 
@@ -43,11 +47,12 @@ export class PlayerAutoShoot extends Component {
 
     // Runs after movement updates so aiming uses this frame's positions.
     lateUpdate(deltaSeconds: number): void {
-        if (!this.model || !this.context || this.context.halted || !this.health || this.health.isDead || !this.projectilePrefab) return;
+        if (!this.model || !this.config || !this.context || this.context.halted || !this.health || this.health.isDead
+            || !this.projectilePrefab) return;
         // The player is a direct child of the floor, so its local position is floor-local.
         const origin = { x: this.node.position.x, y: this.node.position.y };
         for (const direction of this.model.update(deltaSeconds, origin, this.context.getTargets())) {
-            this.context.fireProjectile(this.projectilePrefab, origin, direction);
+            this.context.fireProjectile(this.projectilePrefab, this.config.projectile, origin, direction);
         }
     }
 }

@@ -1,4 +1,5 @@
 import { _decorator, Component, isValid, Node, Prefab, UITransform, Vec3 } from 'cc';
+import type { ProjectileConfig } from '../config/GameplayConfig';
 import { EnemySpawnController } from '../enemy/EnemySpawnController';
 import { PlayerAutoShoot } from '../player/PlayerAutoShoot';
 import { ProjectileSpawner } from '../projectile/ProjectileSpawner';
@@ -64,7 +65,8 @@ export class CombatController extends Component implements CombatContext {
         const playerContext: PlayerCombatContext = {
             get halted() { return isHalted(); },
             getTargets: playerProjectiles.getTargets,
-            fireProjectile: (prefab, position, direction) => this.spawnProjectile(prefab, position, direction, playerProjectiles),
+            fireProjectile: (prefab, projectile, position, direction) =>
+                this.spawnProjectile(prefab, projectile, position, direction, playerProjectiles),
         };
         spawner.initialize(this);
         autoShoot.initialize(playerContext);
@@ -93,13 +95,15 @@ export class CombatController extends Component implements CombatContext {
     }
 
     /** Enemy shots; they can hit only the player. */
-    fireProjectile(prefab: Prefab, position: Point, direction: Point): void {
-        if (this.enemyProjectiles) this.spawnProjectile(prefab, position, direction, this.enemyProjectiles);
+    fireProjectile(prefab: Prefab, projectile: ProjectileConfig, position: Point, direction: Point): void {
+        if (this.enemyProjectiles) this.spawnProjectile(prefab, projectile, position, direction, this.enemyProjectiles);
     }
 
-    private spawnProjectile(prefab: Prefab, position: Point, direction: Point, targets: ProjectileContext): void {
+    private spawnProjectile(
+        prefab: Prefab, projectile: ProjectileConfig, position: Point, direction: Point, targets: ProjectileContext,
+    ): void {
         if (this.disposed || this.isHalted || !this.projectiles) return;
-        this.projectiles.spawn(prefab, position, direction, targets);
+        this.projectiles.spawn(prefab, projectile, position, direction, targets);
     }
 
     onDestroy(): void {

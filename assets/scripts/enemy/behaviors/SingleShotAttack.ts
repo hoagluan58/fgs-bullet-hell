@@ -1,5 +1,6 @@
 import { _decorator, Component, Prefab } from 'cc';
 import { directionTo } from '../../combat/CombatGeometry';
+import type { ProjectileConfig } from '../../config/GameplayConfig';
 import { ProjectileSpawner } from '../../projectile/ProjectileSpawner';
 import { EnemyController } from '../EnemyController';
 import { ShotTimer } from '../ShotTimer';
@@ -12,20 +13,20 @@ export class SingleShotAttack extends Component {
     /** Emitted on this node with the shot's unit direction, right after a projectile is fired. */
     static readonly FIRED = 'single-shot-fired';
 
-    @property({ min: 0.01, tooltip: 'Seconds between single shots, including the initial delay.' })
-    intervalSeconds = 2;
-
     @property({ type: Prefab, tooltip: 'Projectile fired at the player; it can hit only the player.' })
     projectilePrefab: Prefab | null = null;
 
     private actor: EnemyController | null = null;
     private timer: ShotTimer | null = null;
+    private projectile: ProjectileConfig | null = null;
 
     onLoad(): void {
         this.actor = this.getComponent(EnemyController);
         if (!this.actor) throw new Error('SingleShotAttack requires EnemyController.');
         ProjectileSpawner.validatePrefab(this.projectilePrefab, 'SingleShotAttack');
-        this.timer = new ShotTimer(this.intervalSeconds);
+        const config = this.actor.behaviorConfig('singleShot', 'SingleShotAttack');
+        this.timer = new ShotTimer(config.intervalSeconds);
+        this.projectile = config.projectile;
     }
 
     /** How far the next shot has charged, from 0 to 1; 0 before load and while there is no target. */
@@ -33,12 +34,12 @@ export class SingleShotAttack extends Component {
 
     update(deltaSeconds: number): void {
         const context = this.actor?.combatContext;
-        if (!context || this.actor?.isDead || !this.timer || !this.projectilePrefab) return;
+        if (!context || this.actor?.isDead || !this.timer || !this.projectilePrefab || !this.projectile) return;
         const target = context.getTarget();
         if (!this.timer.update(deltaSeconds, target !== null) || !target) return;
         const direction = directionTo(this.node.position, target.position);
         if (!direction) return;
-        context.fireProjectile(this.projectilePrefab, this.node.position, direction);
+        context.fireProjectile(this.projectilePrefab, this.projectile, this.node.position, direction);
         this.node.emit(SingleShotAttack.FIRED, direction);
     }
 }

@@ -2,12 +2,14 @@ import { _decorator, Component, KeyCode, UITransform } from 'cc';
 import { InputService } from '../../framework/services/input/InputService';
 import type { Point } from '../combat/CombatGeometry';
 import { HealthController } from '../combat/HealthController';
+import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
+import type { PlayerConfig } from '../config/GameplayConfig';
 import { PlayerAbility } from './abilities/PlayerAbility';
 import type { MovementIntent } from './abilities/PlayerAbility';
 import { PlayerModel } from './PlayerModel';
 import { PlayerView } from './PlayerView';
 
-const { ccclass, property, requireComponent } = _decorator;
+const { ccclass, requireComponent } = _decorator;
 type MovementAction = 'left' | 'right' | 'up' | 'down';
 
 // Cocos 3.7.4 declares getComponents' "abstracted" constructor type without `abstract`, so the abstract
@@ -18,22 +20,25 @@ const ANY_PLAYER_ABILITY = PlayerAbility as unknown as new () => PlayerAbility;
 @ccclass('PlayerController')
 @requireComponent([PlayerView, UITransform, HealthController])
 export class PlayerController extends Component {
-    @property({ min: 0, tooltip: 'Movement speed in pixels per second.' })
-    speedPixelsPerSecond = 240;
-
-    @property({ min: 1, step: 1, tooltip: 'Starting and maximum player hit points.' })
-    maxHealth = 100;
-
     private readonly controls = new InputService<MovementAction>({
         left: [KeyCode.KEY_A], right: [KeyCode.KEY_D],
         up: [KeyCode.KEY_W], down: [KeyCode.KEY_S],
     });
+    private config: PlayerConfig | null = null;
     private model: PlayerModel | null = null;
     private view: PlayerView | null = null;
     private health: HealthController | null = null;
     private abilities: readonly PlayerAbility[] = [];
 
+    /** Called once by GameplayConfigSource, before this component loads. Uses the movement speed and maximum health. */
+    configure(config: PlayerConfig): void {
+        if (this.config) throw alreadyConfigured('PlayerController', this.node.name);
+        this.config = config;
+    }
+
     onLoad(): void {
+        if (!this.config) throw notConfigured('PlayerController', this.node.name);
+        const { speedPixelsPerSecond, maxHealth } = this.config;
         // The floor owns the coordinate space and dimensions used for movement bounds.
         const floor = this.node.parent?.getComponent(UITransform);
         const body = this.getComponent(UITransform);
@@ -42,19 +47,19 @@ export class PlayerController extends Component {
         if (!floor || !body || !this.view || !this.health) {
             throw new Error('Player requires PlayerView, UITransform, HealthController and a floor parent with UITransform.');
         }
-        if (!Number.isFinite(this.speedPixelsPerSecond) || this.speedPixelsPerSecond < 0
+        if (!Number.isFinite(speedPixelsPerSecond) || speedPixelsPerSecond < 0
             || body.width > floor.width || body.height > floor.height) {
             throw new Error('Player requires a finite nonnegative speed and dimensions that fit the floor.');
         }
         this.model = new PlayerModel(this.node.position.x, this.node.position.y,
-            this.speedPixelsPerSecond, {
+            speedPixelsPerSecond, {
                 left: -floor.width * floor.anchorX + body.width * body.anchorX,
                 right: floor.width * (1 - floor.anchorX) - body.width * (1 - body.anchorX),
                 bottom: -floor.height * floor.anchorY + body.height * body.anchorY,
                 top: floor.height * (1 - floor.anchorY) - body.height * (1 - body.anchorY),
             });
         this.view.render(this.model.x, this.model.y);
-        this.health.initialize(this.maxHealth);
+        this.health.initialize(maxHealth);
         this.abilities = this.node.getComponents(ANY_PLAYER_ABILITY);
         this.node.on(HealthController.DIED, this.onDied, this);
     }

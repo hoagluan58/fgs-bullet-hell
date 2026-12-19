@@ -127,8 +127,9 @@ const resources = {
         }
     },
 };
+class JsonAsset { name = ''; json = null; }
 const cc = {
-    Component, Node, UITransform, Prefab, Asset: class {}, resources, assetManager: { getBundle: () => null }, Vec3: class {}, Color, Sprite, Label, ProgressBar, Button, input, Input, KeyCode, Enum: values => values,
+    Component, Node, UITransform, Prefab, JsonAsset, Asset: class {}, resources, assetManager: { getBundle: () => null }, Vec3: class {}, Color, Sprite, Label, ProgressBar, Button, input, Input, KeyCode, Enum: values => values,
     director, error: (...args) => loggedErrors.push(args),
     isValid: node => node.valid,
     instantiate: prefab => prefab.create(),
@@ -175,7 +176,22 @@ const { EnemyEffects } = load('enemy/visuals/EnemyEffects.ts');
 const { ChaserVisual } = load('enemy/visuals/ChaserVisual.ts');
 const { ShooterVisual } = load('enemy/visuals/ShooterVisual.ts');
 const { MatchController } = load('match/MatchController.ts');
+const { GameplayConfigSource } = load('config/GameplayConfigSource.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
+// Gameplay config values these tests were written against; they match the shipped files in assets/config.
+const PROJECTILE = Object.freeze({ speedPixelsPerSecond: 240, damage: 10, lifetimeSeconds: 5 });
+const PLAYER_CONFIG = Object.freeze({
+    speedPixelsPerSecond: 240, maxHealth: 100,
+    autoShoot: Object.freeze({ rangePixels: 300, intervalSeconds: 0.5, projectile: PROJECTILE }),
+    dash: Object.freeze({ speedPixelsPerSecond: 960, durationSeconds: 0.15, cooldownSeconds: 1 }),
+});
+// Every behaviour section is present, so any combination of behaviours loads.
+const enemyConfig = name => Object.freeze({
+    name, maxHealth: 30, chase: { speedPixelsPerSecond: 100 }, contactDamage: { damage: 10, intervalSeconds: 1 },
+    singleShot: { intervalSeconds: 2, projectile: PROJECTILE },
+});
+const enemyConfigs = (...names) => new Map(names.map(name => [name, enemyConfig(name)]));
+const spawnerConfig = maxEnemies => Object.freeze({ intervalSeconds: 1, maxEnemies });
 // Instances are named after the prefab, so tests can tell which prefab each shot used.
 const bulletPrefab = name => new Prefab(name, () => {
     const node = new Node(name); node.addComponent(CombatBody).radiusPixels = 4;
@@ -189,14 +205,15 @@ function target() {
     const snapshot = { position: { x: 0, y: 0 }, radius: 24, health };
     const shots = [];
     const context = { bounds, halted: false, getTarget: () => health.isDead || !node.valid ? null : snapshot,
-        fireProjectile: (prefab, position, direction) => shots.push({ prefab, position: { ...position }, direction: { ...direction } }) };
+        fireProjectile: (prefab, projectile, position, direction) =>
+            shots.push({ prefab, projectile, position: { ...position }, direction: { ...direction } }) };
     return { node, health, snapshot, shots, context };
 }
-function enemy(context, behaviors) {
+function enemy(context, behaviors, config = enemyConfig('Enemy')) {
     const node = new Node('Enemy');
     node.addComponent(HealthController);
     node.addComponent(CombatBody).radiusPixels = 16;
-    const actor = node.addComponent(EnemyController); actor.initialize(context);
+    const actor = node.addComponent(EnemyController); actor.initialize(context, config);
     for (const Type of behaviors) node.addComponent(Type);
     const attack = node.getComponent(SingleShotAttack);
     if (attack) attack.projectilePrefab = enemyBullet;
@@ -285,7 +302,7 @@ test('projectile controller applies a swept hit once and removes the projectile 
     const node = new Node('Bullet'); node.parent = container;
     node.addComponent(CombatBody).radiusPixels = 4;
     const flight = node.addComponent(ProjectileController);
-    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] });
+    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] }, PROJECTILE);
     flight.lateUpdate(1);
     assert.equal(player.health.currentHealth, 90);
     assert.equal(container.children.length, 0);
@@ -301,13 +318,14 @@ test('combat provider converts world position to floor space and rejects dead or
     const player = target(); player.node.parent = floor; player.node.setPosition(30, 40);
     player.node.addComponent(CombatBody).radiusPixels = 24;
     const autoShoot = player.node.addComponent(PlayerAutoShoot);
+    autoShoot.configure(PLAYER_CONFIG.autoShoot);
     autoShoot.projectilePrefab = playerBullet; autoShoot.onLoad();
     const combat = floor.addComponent(CombatController);
     combat.player = player.node;
     combat.start();
     assert.deepEqual(combat.getTarget().position, { x: 30, y: 40 });
     assert.equal(combat.getTarget().radius, 24);
-    combat.fireProjectile(enemyBullet, { x: -100, y: 40 }, { x: 1, y: 0 });
+    combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 40 }, { x: 1, y: 0 });
     const projectiles = floor.children.find(child => child.name === 'Projectiles');
     assert.equal(projectiles.children.length, 1);
     projectiles.children[0].getComponent(ProjectileController).lateUpdate(1);
@@ -332,7 +350,8 @@ test('spawner supplies context before activation, shares its population limit, a
         };
         return { name, data: create(), create };
     }
-    spawner.enemyPrefabs = [prefab('Chaser'), prefab('Shooter')]; spawner.maxEnemies = 2;
+    spawner.enemyPrefabs = [prefab('Chaser'), prefab('Shooter')];
+    spawner.configure(spawnerConfig(2), enemyConfigs('Chaser', 'Shooter'));
     spawner.onLoad(); spawner.initialize(player.context); spawner.update(100);
     const enemies = floor.children.find(child => child.name === 'Enemies');
     assert.equal(enemies.children.length, 2);
@@ -372,11 +391,12 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {})
         return node;
     };
     spawner.enemyPrefabs = [{ name: 'Enemy', data: createEnemy(), create: createEnemy }];
-    spawner.maxEnemies = maxEnemies;
+    spawner.configure(spawnerConfig(maxEnemies), enemyConfigs('Enemy'));
     const player = new Node('Player'); player.parent = floor;
     const health = player.addComponent(HealthController);
     player.addComponent(CombatBody).radiusPixels = 24;
     const autoShoot = player.addComponent(PlayerAutoShoot);
+    autoShoot.configure(PLAYER_CONFIG.autoShoot);
     autoShoot.projectilePrefab = playerBullet; autoShoot.onLoad();
     let controller = null;
     let dash = null;
@@ -385,8 +405,8 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {})
         const size = player.addComponent(UITransform); size.width = 48; size.height = 48;
         player.addComponent(Sprite);
         player.addComponent(PlayerView);
-        controller = player.addComponent(PlayerController);
-        dash = player.addComponent(PlayerDash); dash.key = dashKey;
+        controller = player.addComponent(PlayerController); controller.configure(PLAYER_CONFIG);
+        dash = player.addComponent(PlayerDash); dash.key = dashKey; dash.configure(PLAYER_CONFIG.dash);
         controller.onLoad(); dash.onLoad();
         addPlayerVisuals(player);
         controller.onEnable(); dash.onEnable();
@@ -488,7 +508,7 @@ test('enemy bullets pass through other enemies and damage only the player', () =
     const scene = arena(1);
     scene.combat.start();
     const [bystander] = scene.spawn({ x: -100, y: 0 });
-    scene.combat.fireProjectile(enemyBullet, { x: -200, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -200, y: 0 }, { x: 1, y: 0 });
     flyAll(scene, 1);
     assert.equal(hp(bystander), 30);
     assert.equal(scene.health.currentHealth, 90);
@@ -610,7 +630,7 @@ test('enemy bullets fly through a dashing player and hit once the dash ends', t 
     press(KeyCode.SPACE);
     scene.controller.update(0.1);
     // Starts overlapping the player (x = 424, radius 24) and is still overlapping after this step.
-    scene.combat.fireProjectile(enemyBullet, { x: 410, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: 410, y: 0 }, { x: 1, y: 0 });
     flyAll(scene, 0.05);
     assert.equal(scene.bullets().length, 1);
     assert.equal(scene.health.currentHealth, 100);
@@ -692,7 +712,7 @@ test('an invulnerable but tangible player absorbs enemy bullets without damage',
     const scene = dashScene(t);
     scene.combat.start();
     scene.health.setInvulnerable('shield', true);
-    scene.combat.fireProjectile(enemyBullet, { x: -100, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 0 }, { x: 1, y: 0 });
     flyAll(scene, 1);
     assert.equal(scene.bullets().length, 0);
     assert.equal(scene.health.currentHealth, 100);
@@ -751,7 +771,7 @@ test('halted combat reports no target, creates no projectiles, and tolerates a s
     scene.combat.halt(); scene.combat.halt();
     assert.equal(scene.combat.halted, true);
     assert.equal(scene.combat.getTarget(), null);
-    scene.combat.fireProjectile(enemyBullet, { x: -100, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 0 }, { x: 1, y: 0 });
     assert.equal(scene.bullets().length, 0);
 });
 
@@ -789,7 +809,7 @@ test('a halted spawner adds no enemies', () => {
 test('halted enemy bullets stay in place and do not hit the player', () => {
     const scene = arena(1);
     scene.combat.start();
-    scene.combat.fireProjectile(enemyBullet, { x: -100, y: 0 }, { x: 1, y: 0 });
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 0 }, { x: 1, y: 0 });
     flyAll(scene, 0.1);
     scene.combat.halt();
     flyAll(scene, 1);
@@ -821,7 +841,7 @@ test('a halted player stops firing', () => {
 const matchScene = (t, survivalSeconds = 60) => {
     const scene = dashScene(t);
     const match = new Node('World').addComponent(MatchController);
-    match.survivalSeconds = survivalSeconds; match.combat = scene.combat; match.player = scene.player;
+    match.configure({ survivalSeconds }); match.combat = scene.combat; match.player = scene.player;
     match.onLoad();
     scene.combat.start();
     t.after(() => match.onDestroy());
@@ -926,7 +946,8 @@ test('a match without its references or with an invalid survival time fails on l
     const scene = arena(1);
     const create = (combat, player, survivalSeconds = 60) => {
         const match = new Node('World').addComponent(MatchController);
-        Object.assign(match, { combat, player, survivalSeconds });
+        Object.assign(match, { combat, player });
+        match.configure({ survivalSeconds });
         return () => match.onLoad();
     };
     assert.throws(create(scene.combat, scene.player), /player with PlayerController/);
@@ -1375,7 +1396,7 @@ function viewedBullet(container, effects = {}) {
 test('a projectile turns its art, not its root, to its travel direction', () => {
     for (const [direction, angle] of [[{ x: 0, y: 1 }, 0], [{ x: 1, y: 0 }, -90], [{ x: -1, y: 0 }, 90], [{ x: 0, y: -1 }, -180]]) {
         const { node, flight, art, view } = viewedBullet(new Node('Projectiles'));
-        flight.initialize({ x: 0, y: 0 }, direction, { bounds, halted: false, getTargets: () => [] });
+        flight.initialize({ x: 0, y: 0 }, direction, { bounds, halted: false, getTargets: () => [] }, PROJECTILE);
         view.start();
         near(art.angle, angle);
         assert.equal(node.angle, 0, 'the root stays unrotated');
@@ -1386,7 +1407,7 @@ test('a projectile spawns its launch effect where it is fired and its impact eff
     const player = target();
     const container = new Node('Projectiles');
     const { flight, view } = viewedBullet(container, { launchEffect: new Prefab('Launch'), impactEffect: new Prefab('Impact') });
-    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] });
+    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] }, PROJECTILE);
     view.start();
     assert.deepEqual(named(container, 'Launch')[0].position, { x: -100, y: 0, z: 0 });
     flight.lateUpdate(1);
@@ -1405,7 +1426,7 @@ test('a projectile announces where it stopped and whether it hit', () => {
         const flight = node.addComponent(ProjectileController);
         const finishes = [];
         node.on(ProjectileController.FINISHED, finish => finishes.push({ finish, parent: node.parent }));
-        flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => targets });
+        flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => targets }, PROJECTILE);
         flight.lateUpdate(10);
         assert.equal(finishes.length, 1);
         assert.equal(finishes[0].finish.hit, hit);
@@ -1434,6 +1455,7 @@ test('attacks reject a missing projectile prefab or one that cannot fly', () => 
     for (const prefab of [null, flightless]) {
         const player = new Node('Player'); player.addComponent(HealthController);
         const autoShoot = player.addComponent(PlayerAutoShoot); autoShoot.projectilePrefab = prefab;
+        autoShoot.configure(PLAYER_CONFIG.autoShoot);
         assert.throws(() => autoShoot.onLoad(), /PlayerAutoShoot requires a projectile prefab/);
         const shooter = enemy(target().context, []);
         const attack = shooter.addComponent(SingleShotAttack); attack.projectilePrefab = prefab;
@@ -1707,4 +1729,132 @@ test('enemy visuals fail on load without their child references', () => {
     for (const Type of [PopScale, ChaserVisual, ShooterVisual]) {
         assert.throws(() => node.addComponent(Type).onLoad(), /requires/, Type.name);
     }
+});
+
+// One shipped config file as Cocos loads it: a JSON asset named after its file.
+const shippedConfig = name => {
+    const asset = new JsonAsset();
+    asset.name = name;
+    asset.json = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../../assets/config/${name}.json`), 'utf8'));
+    return asset;
+};
+// The game scene's tuned components, unconfigured and unloaded, with a GameplayConfigSource referencing them.
+function configuredScene() {
+    const floor = new Node('Floor'); floor.addComponent(UITransform);
+    const player = new Node('Player'); player.parent = floor;
+    const size = player.addComponent(UITransform); size.width = 48; size.height = 48;
+    player.addComponent(HealthController);
+    player.addComponent(CombatBody).radiusPixels = 24;
+    player.addComponent(PlayerView);
+    const controller = player.addComponent(PlayerController);
+    const dash = player.addComponent(PlayerDash);
+    const autoShoot = player.addComponent(PlayerAutoShoot);
+    autoShoot.projectilePrefab = playerBullet;
+    const spawner = floor.addComponent(EnemySpawnController);
+    const createEnemy = () => {
+        const node = new Node('ChaserEnemy');
+        const enemySize = node.addComponent(UITransform); enemySize.width = 32; enemySize.height = 32;
+        node.addComponent(CombatBody).radiusPixels = 16;
+        node.addComponent(HealthController); node.addComponent(EnemyController);
+        return node;
+    };
+    spawner.enemyPrefabs = [{ name: 'ChaserEnemy', data: createEnemy(), create: createEnemy }];
+    const match = new Node('World').addComponent(MatchController);
+    Object.assign(match, { combat: floor.addComponent(CombatController), player });
+    const source = new Node('World').addComponent(GameplayConfigSource);
+    Object.assign(source, {
+        matchConfig: shippedConfig('match'), playerConfig: shippedConfig('player'), enemiesConfig: shippedConfig('enemies'),
+        match, enemySpawner: spawner, player,
+    });
+    return { source, match, spawner, controller, dash, autoShoot, player };
+}
+
+test('the gameplay config source configures every scene component before it loads', t => {
+    const scene = configuredScene();
+    scene.source.onLoad();
+    t.after(() => scene.match.onDestroy());
+    for (const component of [scene.match, scene.spawner, scene.controller, scene.dash, scene.autoShoot]) {
+        assert.doesNotThrow(() => component.onLoad(), component.constructor.name);
+    }
+    assert.equal(scene.match.remainingSeconds, 60);
+    assert.equal(scene.player.getComponent(HealthController).maxHealth, 100);
+    assert.equal(scene.dash.readiness, 1);
+});
+
+test('the gameplay config source fails on load naming a missing asset or reference', () => {
+    for (const [key, message] of [
+        ['matchConfig', /missing its matchConfig JSON asset/],
+        ['playerConfig', /missing its playerConfig JSON asset/],
+        ['enemiesConfig', /missing its enemiesConfig JSON asset/],
+        ['match', /missing its match reference/],
+        ['enemySpawner', /missing its enemy spawner reference/],
+        ['player', /missing its player with PlayerController and PlayerAutoShoot/],
+    ]) {
+        const scene = configuredScene();
+        scene.source[key] = null;
+        assert.throws(() => scene.source.onLoad(), message, key);
+    }
+});
+
+test('the gameplay config source fails on load naming an invalid value in the file', () => {
+    const scene = configuredScene();
+    scene.source.playerConfig.json.maxHealth = 0;
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        assert.throws(() => scene.source.onLoad(), { message: 'player.maxHealth is missing or invalid.' });
+    } finally {
+        console.warn = warn;
+    }
+});
+
+test('a tuned component fails on load without its gameplay config and rejects a second configure', () => {
+    const scene = configuredScene();
+    for (const component of [scene.match, scene.spawner, scene.controller, scene.dash, scene.autoShoot]) {
+        assert.throws(() => component.onLoad(), /has no gameplay config\. GameplayConfigSource must configure it/, component.constructor.name);
+    }
+    scene.source.onLoad();
+    assert.throws(() => scene.source.onLoad(), /is already configured/);
+});
+
+test('an enemy prefab without a gameplay config entry fails the spawner on load, naming it', () => {
+    const scene = configuredScene();
+    scene.spawner.enemyPrefabs[0].name = 'Renamed';
+    scene.source.onLoad();
+    assert.throws(() => scene.spawner.onLoad(), /Enemy prefab "Renamed" has no entry under prefabs in enemies\.json; it has: ChaserEnemy, ShooterEnemy\./);
+});
+
+test('an enemy behaviour without its config section fails on load, naming the enemy and section', () => {
+    const config = Object.freeze({ ...enemyConfig('ShooterEnemy'), chase: null });
+    const node = enemy(target().context, [], config);
+    const chase = node.addComponent(ChaseMovement);
+    assert.throws(() => chase.onLoad(), /Enemy "ShooterEnemy" has ChaseMovement but enemies\.json has no prefabs\.ShooterEnemy\.chase\./);
+});
+
+test('an enemy fails on load when it was not initialized with its gameplay config', () => {
+    const node = new Node('Enemy');
+    node.addComponent(HealthController);
+    assert.throws(() => node.addComponent(EnemyController).onLoad(), /must be initialized with its gameplay config/);
+});
+
+test('each projectile takes speed, damage and lifetime from the attack that fired it', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const slow = { speedPixelsPerSecond: 100, damage: 7, lifetimeSeconds: 2 };
+    const config = Object.freeze({ ...enemyConfig('Enemy'), singleShot: { intervalSeconds: 2, projectile: slow } });
+    const shooter = enemy(scene.combat, [SingleShotAttack], config);
+    shooter.parent = scene.floor; shooter.setPosition(150, 0);
+    shooter.getComponent(SingleShotAttack).update(2);
+    const [bullet] = scene.bullets();
+    flyAll(scene, 0.5);
+    assert.equal(bullet.position.x, 100, 'moved at 100 pixels per second');
+    flyAll(scene, 1);
+    assert.equal(scene.health.currentHealth, 93);
+    const shortLived = { speedPixelsPerSecond: 100, damage: 7, lifetimeSeconds: 0.5 };
+    scene.combat.fireProjectile(enemyBullet, shortLived, { x: 0, y: 100 }, { x: 1, y: 0 });
+    const [stray] = scene.bullets();
+    flyAll(scene, 0.4);
+    assert.equal(stray.active, true);
+    flyAll(scene, 0.2);
+    assert.equal(stray.active, false, 'removed when its half-second lifetime ends');
 });

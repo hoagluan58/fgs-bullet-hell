@@ -15,15 +15,15 @@ const scenePlayer = scene => {
         && scene[entry._prefab?.__id__]?.asset?.__uuid__ === playerPrefabUuid);
 };
 
-for (const [name, scripts, maxHealth] of [
+for (const [name, scripts] of [
     ['Player', ['player/PlayerController', 'player/PlayerView', 'combat/HealthController', 'combat/CombatBody', 'player/PlayerAutoShoot', 'player/abilities/PlayerDash',
-        'fx/SpriteTint', 'fx/HitFlash', 'player/visuals/PlayerDashVisual', 'player/visuals/PlayerDeathEffect'], 100],
+        'fx/SpriteTint', 'fx/HitFlash', 'player/visuals/PlayerDashVisual', 'player/visuals/PlayerDeathEffect']],
     ['ChaserEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/ChaseMovement', 'enemy/behaviors/ContactDamage',
-        'fx/HitFlash', 'fx/PopScale', 'enemy/visuals/EnemyEffects', 'enemy/visuals/ChaserVisual'], 30],
+        'fx/HitFlash', 'fx/PopScale', 'enemy/visuals/EnemyEffects', 'enemy/visuals/ChaserVisual']],
     ['ShooterEnemy', ['enemy/EnemyController', 'combat/HealthController', 'combat/CombatBody', 'enemy/behaviors/SingleShotAttack',
-        'fx/HitFlash', 'fx/PopScale', 'enemy/visuals/EnemyEffects', 'enemy/visuals/ShooterVisual'], 30],
+        'fx/HitFlash', 'fx/PopScale', 'enemy/visuals/EnemyEffects', 'enemy/visuals/ShooterVisual']],
 ]) {
-    test(`${name} prefab has its complete actor components and configured health`, () => {
+    test(`${name} prefab has its complete actor components`, () => {
         const prefab = readJson(`../assets/prefabs/${name}.prefab`);
         const root = prefab[prefab[0].data.__id__];
         assert.equal(prefab[0].__type__, 'cc.Prefab');
@@ -34,7 +34,6 @@ for (const [name, scripts, maxHealth] of [
         for (const type of ['cc.UITransform', ...scripts.map(scriptType)]) {
             assert.equal(components.filter(component => component.__type__ === type && component._enabled).length, 1);
         }
-        assert.equal(components.find(component => component.__type__ === scriptType(scripts[0])).maxHealth, maxHealth);
         const info = prefab[root._prefab.__id__];
         assert.equal(prefab[info.root.__id__], root);
         assert.equal(prefab[info.asset.__id__], prefab[0]);
@@ -45,11 +44,9 @@ for (const [name, scripts, maxHealth] of [
     });
 }
 
-test('player prefab configures auto-shoot range, interval and projectile', () => {
+test('player prefab fires the player bullet', () => {
     const prefab = readJson('../assets/prefabs/Player.prefab');
     const autoShoot = prefab.find(entry => entry.__type__ === scriptType('player/PlayerAutoShoot'));
-    assert.equal(autoShoot.rangePixels, 300);
-    assert.equal(autoShoot.intervalSeconds, 0.5);
     assert.equal(autoShoot.projectilePrefab?.__uuid__, prefabUuid('PlayerBullet'));
 });
 
@@ -59,14 +56,11 @@ test('shooter prefab fires the enemy bullet', () => {
     assert.equal(attack.projectilePrefab?.__uuid__, prefabUuid('EnemyBullet'));
 });
 
-test('player prefab configures its dash ability and dash opacity', () => {
+test('player prefab keeps its dash key and dash opacity, which are input and art rather than gameplay config', () => {
     const prefab = readJson('../assets/prefabs/Player.prefab');
     const dash = prefab.find(entry => entry.__type__ === scriptType('player/abilities/PlayerDash'));
     const SPACE_KEY_CODE = 32;
     assert.equal(dash.key, SPACE_KEY_CODE);
-    assert.equal(dash.speedPixelsPerSecond, 960);
-    assert.equal(dash.durationSeconds, 0.15);
-    assert.equal(dash.cooldownSeconds, 1);
     assert.equal(prefab.find(entry => entry.__type__ === scriptType('player/visuals/PlayerDashVisual')).dashOpacity, 128);
 });
 
@@ -114,7 +108,7 @@ test('game scene links its player instance and enemy spawner to the actor prefab
     assert.equal(scene[combat.node.__id__], scene[spawner.node.__id__]);
 });
 
-test('game scene runs a 60-second match on World, wired to the floor combat and the player', () => {
+test('game scene runs the match on World, wired to the floor combat and the player', () => {
     const scene = readJson('../assets/scenes/game.scene');
     const matches = scene.filter(entry => entry.__type__ === scriptType('match/MatchController'));
     assert.equal(matches.length, 1);
@@ -123,7 +117,6 @@ test('game scene runs a 60-second match on World, wired to the floor combat and 
     assert.equal(world._name, 'World');
     assert.ok(world._components.some(ref => scene[ref.__id__] === match));
     assert.equal(match._enabled, true);
-    assert.equal(match.survivalSeconds, 60);
     assert.equal(scene[match.combat.__id__].__type__, scriptType('combat/CombatController'));
     const player = scenePlayer(scene);
     assert.ok(player);
@@ -189,15 +182,13 @@ test('shooter has no movement or contact damage, and telegraphs its shots', () =
 });
 
 for (const [name, spark] of [['PlayerBullet', 'PlayerBulletSpark'], ['EnemyBullet', 'EnemyBulletSpark']]) {
-    test(`${name} prefab contains its flight configuration and a root view that turns its Visual child`, () => {
+    test(`${name} prefab contains its hit body and a root view that turns its Visual child`, () => {
         const prefab = readJson(`../assets/prefabs/${name}.prefab`);
         const root = prefab[prefab[0].data.__id__];
         assert.equal(root._name, name);
         const components = root._components.map(ref => prefab[ref.__id__]);
         const flight = components.find(component => component.__type__ === scriptType('projectile/ProjectileController'));
-        assert.equal(flight.speedPixelsPerSecond, 240);
-        assert.equal(flight.damage, 10);
-        assert.equal(flight.lifetimeSeconds, 5);
+        assert.ok(flight?._enabled);
         assert.equal(components.find(component => component.__type__ === scriptType('combat/CombatBody')).radiusPixels, 4);
         assert.ok(!components.some(component => component.__type__ === 'cc.Sprite'), 'art belongs on the Visual child');
         const visual = prefab[root._children[0].__id__];
@@ -324,3 +315,69 @@ for (const [name, title] of [['SurvivedPopup', 'SURVIVED'], ['GameOverPopup', 'G
         }
     });
 }
+
+// Values that moved to the gameplay config files in assets/config, by the component that used to serialize them.
+const MOVED_TO_GAMEPLAY_CONFIG = {
+    'player/PlayerController': ['speedPixelsPerSecond', 'maxHealth'],
+    'player/PlayerAutoShoot': ['rangePixels', 'intervalSeconds'],
+    'player/abilities/PlayerDash': ['speedPixelsPerSecond', 'durationSeconds', 'cooldownSeconds'],
+    'enemy/EnemyController': ['maxHealth'],
+    'enemy/behaviors/ChaseMovement': ['speedPixelsPerSecond'],
+    'enemy/behaviors/ContactDamage': ['damage', 'intervalSeconds'],
+    'enemy/behaviors/SingleShotAttack': ['intervalSeconds'],
+    'projectile/ProjectileController': ['speedPixelsPerSecond', 'damage', 'lifetimeSeconds'],
+    'match/MatchController': ['survivalSeconds'],
+    'enemy/EnemySpawnController': ['intervalSeconds', 'maxEnemies'],
+};
+
+test('no prefab or scene serializes a value that moved to the gameplay config', () => {
+    const files = ['Player', 'ChaserEnemy', 'ShooterEnemy', 'PlayerBullet', 'EnemyBullet']
+        .map(name => `../assets/prefabs/${name}.prefab`).concat('../assets/scenes/game.scene');
+    for (const file of files) {
+        const entries = readJson(file);
+        for (const [script, fields] of Object.entries(MOVED_TO_GAMEPLAY_CONFIG)) {
+            for (const entry of entries.filter(candidate => candidate.__type__ === scriptType(script))) {
+                assert.deepEqual(fields.filter(field => field in entry), [], `${file} ${script}`);
+            }
+        }
+    }
+});
+
+test('game scene configures gameplay from the match, player and enemies files on World, wired to the match, spawner and player', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const sources = scene.filter(entry => entry.__type__ === scriptType('config/GameplayConfigSource'));
+    assert.equal(sources.length, 1);
+    const [source] = sources;
+    assert.equal(source._enabled, true);
+    const world = scene[source.node.__id__];
+    assert.equal(world._name, 'World');
+    assert.ok(world._components.some(ref => scene[ref.__id__] === source));
+    for (const name of ['match', 'player', 'enemies']) {
+        assert.equal(source[`${name}Config`]?.__uuid__, readJson(`../assets/config/${name}.json.meta`).uuid, name);
+    }
+    assert.equal(scene[source.match.__id__].__type__, scriptType('match/MatchController'));
+    assert.equal(scene[source.enemySpawner.__id__].__type__, scriptType('enemy/EnemySpawnController'));
+    assert.equal(scene[source.player.__id__], scenePlayer(scene));
+});
+
+test('the gameplay config has an entry for each enemy prefab the scene spawns, with a section for each behaviour it has', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const config = readJson('../assets/config/enemies.json');
+    const spawner = scene.find(entry => entry.__type__ === scriptType('enemy/EnemySpawnController'));
+    const behaviors = {
+        chase: 'enemy/behaviors/ChaseMovement',
+        contactDamage: 'enemy/behaviors/ContactDamage',
+        singleShot: 'enemy/behaviors/SingleShotAttack',
+    };
+    for (const name of ['ChaserEnemy', 'ShooterEnemy']) {
+        assert.ok(spawner.enemyPrefabs.some(ref => ref.__uuid__ === prefabUuid(name)), `the scene spawns ${name}`);
+        const entry = config.prefabs[name];
+        assert.ok(entry, `enemies.json has prefabs.${name}`);
+        const prefab = readJson(`../assets/prefabs/${name}.prefab`);
+        for (const [section, script] of Object.entries(behaviors)) {
+            const hasBehavior = prefab.some(component => component.__type__ === scriptType(script));
+            assert.equal(section in entry, hasBehavior, `enemies.prefabs.${name}.${section}`);
+        }
+    }
+    assert.equal(spawner.enemyPrefabs.length, 2);
+});

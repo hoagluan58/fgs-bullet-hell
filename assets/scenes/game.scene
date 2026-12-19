@@ -222,6 +222,9 @@
     "_components": [
       {
         "__id__": 32
+      },
+      {
+        "__id__": 95
       }
     ],
     "_prefab": null,
@@ -474,8 +477,6 @@
     },
     "_enabled": true,
     "__prefab": null,
-    "intervalSeconds": 1,
-    "maxEnemies": 20,
     "enemyPrefabs": [
       {
         "__uuid__": "0be7de78-2ad2-4d29-9d35-b5379073bebe",
@@ -1076,7 +1077,6 @@
     },
     "_enabled": true,
     "__prefab": null,
-    "survivalSeconds": 60,
     "combat": {
       "__id__": 14
     },
@@ -2740,5 +2740,37 @@
     "_showWireframe": true,
     "_showConvex": false,
     "_data": null
+  },
+  {
+    "__type__": "b8bf4591FFAm7F1GcjzLaXD",
+    "_name": "",
+    "_objFlags": 0,
+    "node": {
+      "__id__": 5
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "matchConfig": {
+      "__uuid__": "e2d9534d-a04a-42eb-92d3-79e0012f1b65",
+      "__expectedType__": "cc.JsonAsset"
+    },
+    "playerConfig": {
+      "__uuid__": "7bbef6a9-0636-4fc6-9cb2-72f89efdb93c",
+      "__expectedType__": "cc.JsonAsset"
+    },
+    "enemiesConfig": {
+      "__uuid__": "03b19aca-6354-4f4c-a782-95e0c00765e7",
+      "__expectedType__": "cc.JsonAsset"
+    },
+    "match": {
+      "__id__": 32
+    },
+    "enemySpawner": {
+      "__id__": 13
+    },
+    "player": {
+      "__id__": 8
+    },
+    "_id": "vxVJWRVJRY0EDfeOyz+jOQ"
   }
 ]
