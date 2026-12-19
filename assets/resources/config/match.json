@@ -5,5 +5,11 @@
     "intervalSeconds": 1.33,
     "maxEnemies": 15,
     "minPlayerDistancePixels": 150
+  },
+  "powerUpSpawner": {
+    "intervalSeconds": 10,
+    "maxOnField": 1,
+    "lifetimeSeconds": 8,
+    "minPlayerDistancePixels": 120
   }
 }

@@ -4,6 +4,7 @@ import type { PlayerCombatContext } from '../combat/CombatContext';
 import { HealthController } from '../combat/HealthController';
 import type { PrewarmsSpawns, SpawnPrewarmer } from '../combat/SpawnPrewarm';
 import { SingleShotPattern } from '../combat/shooting/SingleShotPattern';
+import { SpreadShotPattern } from '../combat/shooting/SpreadShotPattern';
 import { alreadyConfigured, notConfigured } from '../config/GameplayConfig';
 import type { AutoShootConfig } from '../config/GameplayConfig';
 import { NearestEnemySelector } from '../combat/targeting/NearestEnemySelector';
@@ -44,11 +45,29 @@ export class PlayerAutoShoot extends Component implements PrewarmsSpawns {
         this.health = this.getComponent(HealthController);
         if (!this.health) throw new Error('PlayerAutoShoot requires HealthController.');
         ProjectileSpawner.validatePrefab(this.projectilePrefab, 'PlayerAutoShoot');
+        const { boost } = this.config;
         this.model = new PlayerAutoShootModel(this.config.rangePixels, this.config.intervalSeconds,
-            new NearestEnemySelector(), new SingleShotPattern());
+            new NearestEnemySelector(), new SingleShotPattern(), {
+                durationSeconds: boost.durationSeconds,
+                fireRateMultiplier: boost.fireRateMultiplier,
+                pattern: new SpreadShotPattern(boost.shotCount, boost.spacingDegrees),
+            });
     }
 
     onDisable(): void { this.model?.reset(); }
+
+    /** Seconds of weapon boost left; 0 when not boosted or before load. */
+    get boostRemainingSeconds(): number { return this.model?.boostRemainingSeconds ?? 0; }
+
+    /**
+     * Starts the power-up's weapon boost, or refreshes it to its full duration. Ignored once the player is dead or
+     * combat has halted. Throws before load, when there is no weapon to boost.
+     */
+    activateBoost(): void {
+        if (!this.model || !this.health) throw new Error(`PlayerAutoShoot on "${this.node.name}" must load before it is boosted.`);
+        if (this.health.isDead || this.context?.halted) return;
+        this.model.activateBoost();
+    }
 
     prewarmSpawns(prewarmer: SpawnPrewarmer): void {
         if (this.projectilePrefab) prewarmer.projectile(this.projectilePrefab);

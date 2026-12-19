@@ -17,10 +17,14 @@ const read = (data, report) => readGameplayConfig(sections(data, report));
 const REQUIRED_PATHS = [
     'match.survivalSeconds', 'match.enemySpawner.intervalSeconds', 'match.enemySpawner.maxEnemies',
     'match.enemySpawner.minPlayerDistancePixels',
+    'match.powerUpSpawner.intervalSeconds', 'match.powerUpSpawner.maxOnField', 'match.powerUpSpawner.lifetimeSeconds',
+    'match.powerUpSpawner.minPlayerDistancePixels',
     'player.speedPixelsPerSecond', 'player.maxHealth',
     'player.autoShoot.rangePixels', 'player.autoShoot.intervalSeconds',
     'player.autoShoot.projectile.speedPixelsPerSecond', 'player.autoShoot.projectile.damage',
     'player.autoShoot.projectile.lifetimeSeconds',
+    'player.autoShoot.boost.durationSeconds', 'player.autoShoot.boost.fireRateMultiplier',
+    'player.autoShoot.boost.shotCount', 'player.autoShoot.boost.spacingDegrees',
     'player.dash.speedPixelsPerSecond', 'player.dash.durationSeconds', 'player.dash.cooldownSeconds',
     'enemies.prefabs.ChaserEnemy.maxHealth', 'enemies.prefabs.ChaserEnemy.chase.speedPixelsPerSecond',
     'enemies.prefabs.ChaserEnemy.contactDamage.damage', 'enemies.prefabs.ChaserEnemy.contactDamage.intervalSeconds',
@@ -45,10 +49,14 @@ test('the shipped files read into the values the game was tuned with', () => {
     assert.deepEqual(read(shipped()), {
         match: { survivalSeconds: 60 },
         enemySpawner: { intervalSeconds: 1.33, maxEnemies: 15, minPlayerDistancePixels: 150 },
+        powerUpSpawner: { intervalSeconds: 10, maxOnField: 1, lifetimeSeconds: 8, minPlayerDistancePixels: 120 },
         player: {
             speedPixelsPerSecond: 240,
             maxHealth: 100,
-            autoShoot: { rangePixels: 300, intervalSeconds: 0.5, projectile },
+            autoShoot: {
+                rangePixels: 300, intervalSeconds: 0.5, projectile,
+                boost: { durationSeconds: 5, fireRateMultiplier: 2, shotCount: 3, spacingDegrees: 15 },
+            },
             dash: { speedPixelsPerSecond: 960, durationSeconds: 0.15, cooldownSeconds: 1 },
         },
         enemies: new Map([
@@ -81,6 +89,17 @@ for (const [path, value] of [
     ['match.enemySpawner.maxEnemies', -1],
     ['match.enemySpawner.maxEnemies', 2.5],
     ['match.enemySpawner.minPlayerDistancePixels', -1],
+    ['match.powerUpSpawner.intervalSeconds', 0],
+    ['match.powerUpSpawner.maxOnField', -1],
+    ['match.powerUpSpawner.maxOnField', 1.5],
+    ['match.powerUpSpawner.lifetimeSeconds', 0],
+    ['match.powerUpSpawner.minPlayerDistancePixels', -1],
+    ['player.autoShoot.boost.durationSeconds', 0],
+    ['player.autoShoot.boost.fireRateMultiplier', 0.5],
+    ['player.autoShoot.boost.shotCount', 0],
+    ['player.autoShoot.boost.shotCount', 2.5],
+    ['player.autoShoot.boost.spacingDegrees', -1],
+    ['player.autoShoot.boost.spacingDegrees', 181],
     ['player.maxHealth', 0],
     ['player.speedPixelsPerSecond', -1],
     ['player.autoShoot.projectile.damage', 1.5],
@@ -116,8 +135,9 @@ test('an enemy behaviour section set to null reads as absent', () => {
 
 test('the result and its sections are frozen', () => {
     const config = read(shipped());
-    for (const section of [config, config.match, config.enemySpawner, config.player, config.player.autoShoot,
-        config.player.autoShoot.projectile, config.player.dash, config.enemies.get('ChaserEnemy'),
+    for (const section of [config, config.match, config.enemySpawner, config.powerUpSpawner, config.player,
+        config.player.autoShoot, config.player.autoShoot.projectile, config.player.autoShoot.boost, config.player.dash,
+        config.enemies.get('ChaserEnemy'),
         config.enemies.get('ChaserEnemy').chase, config.enemies.get('ShooterEnemy').singleShot]) {
         assert.equal(Object.isFrozen(section), true);
     }

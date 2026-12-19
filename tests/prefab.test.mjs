@@ -358,7 +358,41 @@ test('game scene configures gameplay from the match, player and enemies files on
     }
     assert.equal(scene[source.match.__id__].__type__, scriptType('match/MatchController'));
     assert.equal(scene[source.enemySpawner.__id__].__type__, scriptType('enemy/EnemySpawnController'));
+    assert.equal(scene[source.powerUpSpawner.__id__].__type__, scriptType('powerup/PowerUpSpawnController'));
     assert.equal(scene[source.player.__id__], scenePlayer(scene));
+});
+
+test('power-up prefab is a gold star with a hit circle that the player can pick up', () => {
+    const prefab = readJson('../assets/prefabs/PowerUp.prefab');
+    const root = prefab[prefab[0].data.__id__];
+    assert.equal(root._name, 'PowerUp');
+    assert.equal(root._parent, null);
+    const components = componentsOf(prefab, root);
+    for (const type of ['cc.UITransform', 'cc.Sprite', scriptType('combat/CombatBody'), scriptType('powerup/PowerUpPickup')]) {
+        assert.equal(components.filter(component => component.__type__ === type && component._enabled).length, 1, type);
+    }
+    const sprite = components.find(component => component.__type__ === 'cc.Sprite');
+    assert.equal(sprite._spriteFrame.__uuid__, `${textureUuid('gameplay/powerup/PowerUp')}@f9941`);
+    assert.equal(components.find(component => component.__type__ === scriptType('combat/CombatBody')).radiusPixels, 12);
+    const info = prefab[root._prefab.__id__];
+    assert.equal(prefab[info.root.__id__], root);
+    for (const component of components) {
+        assert.equal(prefab[component.node.__id__], root);
+        assert.equal(prefab[component.__prefab.__id__].__type__, 'cc.CompPrefabInfo');
+    }
+});
+
+test('game scene places power-ups from the floor, loading after the enemy spawner so pickups draw beneath enemies', () => {
+    const scene = readJson('../assets/scenes/game.scene');
+    const spawners = scene.filter(entry => entry.__type__ === scriptType('powerup/PowerUpSpawnController'));
+    assert.equal(spawners.length, 1);
+    const [spawner] = spawners;
+    assert.equal(spawner._enabled, true);
+    assert.equal(spawner.pickupPrefab.__uuid__, prefabUuid('PowerUp'));
+    const floor = scene[spawner.node.__id__];
+    const types = componentsOf(scene, floor).map(component => component.__type__);
+    assert.ok(types.includes(scriptType('combat/CombatController')));
+    assert.ok(types.indexOf(scriptType('enemy/EnemySpawnController')) < types.indexOf(scriptType('powerup/PowerUpSpawnController')));
 });
 
 test('the gameplay config has an entry for each enemy prefab the scene spawns, with a section for each behaviour it has', () => {

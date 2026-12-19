@@ -23,16 +23,38 @@ export interface EnemySpawnerConfig {
     readonly minPlayerDistancePixels: number;
 }
 
+/** Power-up pickups: they appear on a timer, anywhere on the floor away from the player. */
+export interface PowerUpSpawnerConfig {
+    /** The wait before each pickup, counted while the floor has room for one. */
+    readonly intervalSeconds: number;
+    readonly maxOnField: number;
+    /** How long an untouched pickup stays on the floor. */
+    readonly lifetimeSeconds: number;
+    /** The closest a new pickup's center may be placed to the player's center. */
+    readonly minPlayerDistancePixels: number;
+}
+
 export interface ProjectileConfig {
     readonly speedPixelsPerSecond: number;
     readonly damage: number;
     readonly lifetimeSeconds: number;
 }
 
+/** What a collected power-up does to auto-shoot, and for how long. */
+export interface WeaponBoostConfig {
+    readonly durationSeconds: number;
+    /** The firing interval is divided by this while boosted. */
+    readonly fireRateMultiplier: number;
+    readonly shotCount: number;
+    /** The angle between neighboring shots of one volley. */
+    readonly spacingDegrees: number;
+}
+
 export interface AutoShootConfig {
     readonly rangePixels: number;
     readonly intervalSeconds: number;
     readonly projectile: ProjectileConfig;
+    readonly boost: WeaponBoostConfig;
 }
 
 export interface DashConfig {
@@ -80,6 +102,7 @@ export type EnemyConfig = {
 export interface GameplayConfig {
     readonly match: MatchConfig;
     readonly enemySpawner: EnemySpawnerConfig;
+    readonly powerUpSpawner: PowerUpSpawnerConfig;
     readonly player: PlayerConfig;
     /** Keyed by enemy prefab name. */
     readonly enemies: ReadonlyMap<string, EnemyConfig>;
@@ -97,7 +120,7 @@ export function alreadyConfigured(component: string, nodeName: string): Error {
 
 /** The root section of each gameplay config file, named after its file. */
 export interface GameplayConfigFiles {
-    /** match.json: the match's length and how fast enemies arrive. */
+    /** match.json: the match's length and how fast enemies and power-ups arrive. */
     readonly match: ConfigSection;
     /** player.json: movement, health, auto-shoot and dash. */
     readonly player: ConfigSection;
@@ -113,6 +136,7 @@ export interface GameplayConfigFiles {
 export function readGameplayConfig(files: GameplayConfigFiles): GameplayConfig {
     const match = checkVersion(files.match);
     const spawner = match.section('enemySpawner');
+    const powerUps = match.section('powerUpSpawner');
     const prefabs = checkVersion(files.enemies).section('prefabs');
     return Object.freeze({
         match: Object.freeze({ survivalSeconds: requireNumber(match, 'survivalSeconds', SECONDS) }),
@@ -120,6 +144,12 @@ export function readGameplayConfig(files: GameplayConfigFiles): GameplayConfig {
             intervalSeconds: requireNumber(spawner, 'intervalSeconds', SECONDS),
             maxEnemies: requireInteger(spawner, 'maxEnemies', { min: 0 }),
             minPlayerDistancePixels: requireNumber(spawner, 'minPlayerDistancePixels', { min: 0 }),
+        }),
+        powerUpSpawner: Object.freeze({
+            intervalSeconds: requireNumber(powerUps, 'intervalSeconds', SECONDS),
+            maxOnField: requireInteger(powerUps, 'maxOnField', { min: 0 }),
+            lifetimeSeconds: requireNumber(powerUps, 'lifetimeSeconds', SECONDS),
+            minPlayerDistancePixels: requireNumber(powerUps, 'minPlayerDistancePixels', { min: 0 }),
         }),
         player: readPlayer(checkVersion(files.player)),
         enemies: new Map(prefabs.keys().map(name => [name, readEnemy(name, prefabs.section(name))])),
@@ -136,6 +166,7 @@ function checkVersion(file: ConfigSection): ConfigSection {
 
 function readPlayer(player: ConfigSection): PlayerConfig {
     const autoShoot = player.section('autoShoot');
+    const boost = autoShoot.section('boost');
     const dash = player.section('dash');
     return Object.freeze({
         speedPixelsPerSecond: requireNumber(player, 'speedPixelsPerSecond', SPEED),
@@ -144,6 +175,13 @@ function readPlayer(player: ConfigSection): PlayerConfig {
             rangePixels: requireNumber(autoShoot, 'rangePixels', { min: 1 }),
             intervalSeconds: requireNumber(autoShoot, 'intervalSeconds', SECONDS),
             projectile: readProjectile(autoShoot.section('projectile')),
+            boost: Object.freeze({
+                durationSeconds: requireNumber(boost, 'durationSeconds', SECONDS),
+                // A boost never slows firing.
+                fireRateMultiplier: requireNumber(boost, 'fireRateMultiplier', { min: 1 }),
+                shotCount: requireInteger(boost, 'shotCount', { min: 1 }),
+                spacingDegrees: requireNumber(boost, 'spacingDegrees', { min: 0, max: 180 }),
+            }),
         }),
         dash: Object.freeze({
             speedPixelsPerSecond: requireNumber(dash, 'speedPixelsPerSecond', { min: 1 }),
@@ -185,7 +223,7 @@ function optionalSection<Value extends object>(
     return parent.has(key) ? Object.freeze(read(parent.section(key))) : null;
 }
 
-function requireNumber(section: ConfigSection, key: string, range: { min: number }): number {
+function requireNumber(section: ConfigSection, key: string, range: { min: number; max?: number }): number {
     return section.number(key, range) ?? missing(section, key);
 }
 

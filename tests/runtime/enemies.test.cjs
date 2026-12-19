@@ -229,13 +229,18 @@ const { GameplayConfigSource } = load('config/GameplayConfigSource.ts');
 const { FadeOutEffect } = load('fx/FadeOutEffect.ts');
 const { spawnEffect } = load('fx/spawnEffect.ts');
 const { PoolService } = load('../framework/services/pool/PoolService.ts');
+const { PowerUpSpawnController } = load('powerup/PowerUpSpawnController.ts');
+const { PowerUpPickup } = load('powerup/PowerUpPickup.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
 // Gameplay config values these tests were written against. They match the shipped files in assets/resources/config, except
 // spawning, whose interval and limit each test sets for itself.
 const PROJECTILE = Object.freeze({ speedPixelsPerSecond: 240, damage: 10, lifetimeSeconds: 5 });
 const PLAYER_CONFIG = Object.freeze({
     speedPixelsPerSecond: 240, maxHealth: 100,
-    autoShoot: Object.freeze({ rangePixels: 300, intervalSeconds: 0.5, projectile: PROJECTILE }),
+    autoShoot: Object.freeze({
+        rangePixels: 300, intervalSeconds: 0.5, projectile: PROJECTILE,
+        boost: Object.freeze({ durationSeconds: 5, fireRateMultiplier: 2, shotCount: 3, spacingDegrees: 15 }),
+    }),
     dash: Object.freeze({ speedPixelsPerSecond: 960, durationSeconds: 0.15, cooldownSeconds: 1 }),
 });
 // Every behaviour section is present, so any combination of behaviours loads.
@@ -252,6 +257,19 @@ const bulletPrefab = name => new Prefab(name, () => {
 });
 const playerBullet = bulletPrefab('PlayerBullet');
 const enemyBullet = bulletPrefab('EnemyBullet');
+const POWER_UP_CONFIG = Object.freeze({ intervalSeconds: 10, maxOnField: 1, lifetimeSeconds: 8, minPlayerDistancePixels: 120 });
+const pickupPrefab = () => new Prefab('PowerUp', () => {
+    const node = new Node('PowerUp'); node.addComponent(CombatBody).radiusPixels = 12;
+    node.addComponent(PowerUpPickup); return node;
+});
+// A loaded power-up spawner on floor, which combat requires.
+function addPowerUps(floor, config = POWER_UP_CONFIG) {
+    const powerUps = floor.addComponent(PowerUpSpawnController);
+    powerUps.pickupPrefab = pickupPrefab();
+    powerUps.configure(config);
+    powerUps.onLoad();
+    return powerUps;
+}
 function target() {
     const node = new Node('Player');
     const health = node.addComponent(HealthController); health.initialize(100);
@@ -400,6 +418,7 @@ test('combat provider reports the player in floor space and rejects dead or dest
     })];
     spawner.configure(spawnerConfig(1), enemyConfigs('Enemy'));
     spawner.onLoad();
+    addPowerUps(floor);
     const player = target(); player.node.parent = floor; player.node.setPosition(30, 40);
     player.node.addComponent(CombatBody).radiusPixels = 24;
     const autoShoot = player.node.addComponent(PlayerAutoShoot);
@@ -466,7 +485,9 @@ function addPlayerVisuals(player) {
     for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onLoad();
     for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onEnable?.();
 }
-function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE, decorateEnemy = () => {}, minPlayerDistancePixels = 0 } = {}) {
+function arena(maxEnemies, {
+    controlled = false, dashKey = KeyCode.SPACE, decorateEnemy = () => {}, minPlayerDistancePixels = 0, powerUpConfig = POWER_UP_CONFIG,
+} = {}) {
     const floor = new Node('Floor'); floor.setPosition(400, 200);
     floor.addComponent(UITransform);
     const spawner = floor.addComponent(EnemySpawnController);
@@ -504,6 +525,7 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE, decora
     const combat = floor.addComponent(CombatController);
     combat.player = player;
     spawner.onLoad();
+    const powerUps = addPowerUps(floor, powerUpConfig);
     const container = name => floor.children.find(child => child.name === name)?.children ?? [];
     // Spawns every free slot, which activates the new enemies, and places them.
     const spawn = (...positions) => {
@@ -514,8 +536,8 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE, decora
         added.forEach((node, i) => node.setPosition(positions[i].x, positions[i].y));
         return added;
     };
-    return { floor, spawner, player, health, autoShoot, combat, controller, dash, spawn,
-        enemies: () => container('Enemies'), bullets: () => container('Projectiles') };
+    return { floor, spawner, powerUps, player, health, autoShoot, combat, controller, dash, spawn,
+        enemies: () => container('Enemies'), bullets: () => container('Projectiles'), pickups: () => container('PowerUps') };
 }
 const hp = node => node.getComponent(HealthController).currentHealth;
 const flyAll = (scene, seconds) => {
@@ -1900,8 +1922,10 @@ function configuredScene() {
     Object.assign(match, { combat: floor.addComponent(CombatController), player });
     const source = new Node('World').addComponent(GameplayConfigSource);
     for (const name of ['match', 'player', 'enemies']) resources.assets.set('config/' + name, shippedConfig(name));
-    Object.assign(source, { match, enemySpawner: spawner, player });
-    return { source, match, spawner, controller, dash, autoShoot, player };
+    const powerUps = floor.addComponent(PowerUpSpawnController);
+    powerUps.pickupPrefab = pickupPrefab();
+    Object.assign(source, { match, enemySpawner: spawner, powerUpSpawner: powerUps, player });
+    return { source, match, spawner, powerUps, controller, dash, autoShoot, player };
 }
 
 test('the gameplay config source configures every scene component before it loads', async t => {
@@ -1912,7 +1936,7 @@ test('the gameplay config source configures every scene component before it load
     await new Promise(setImmediate);
     assert.equal(scene.source.node.active, true);
     t.after(() => scene.match.onDestroy());
-    for (const component of [scene.match, scene.spawner, scene.controller, scene.dash, scene.autoShoot]) {
+    for (const component of [scene.match, scene.spawner, scene.powerUps, scene.controller, scene.dash, scene.autoShoot]) {
         assert.doesNotThrow(() => component.onLoad(), component.constructor.name);
     }
     assert.equal(scene.match.remainingSeconds, 60);
@@ -1944,7 +1968,7 @@ test('invalid gameplay config leaves the world inactive before component configu
 
 test('a tuned component fails on load without its gameplay config and rejects a second configure', async () => {
     const scene = configuredScene();
-    for (const component of [scene.match, scene.spawner, scene.controller, scene.dash, scene.autoShoot]) {
+    for (const component of [scene.match, scene.spawner, scene.powerUps, scene.controller, scene.dash, scene.autoShoot]) {
         assert.throws(() => component.onLoad(), /has no gameplay config\. GameplayConfigSource must configure it/, component.constructor.name);
     }
     scene.source.onLoad();
@@ -2277,6 +2301,146 @@ test('combat refuses a player that is not a direct child of the floor', async ()
     const scene = arena(1);
     const holder = new Node('Holder'); holder.parent = scene.floor; scene.player.parent = holder;
     assert.throws(() => scene.combat.start(), /player "Player" to be a direct child of the floor "Floor"/);
+});
+
+const stepPickups = (scene, seconds) => {
+    for (const pickup of [...scene.pickups()]) pickup.getComponent(PowerUpPickup).lateUpdate(seconds);
+};
+// Waits out the spawn interval and returns the one new pickup.
+const placePickup = scene => {
+    scene.powerUps.update(POWER_UP_CONFIG.intervalSeconds);
+    assert.equal(scene.pickups().length, 1);
+    return scene.pickups()[0];
+};
+const standOn = (scene, pickup) => scene.player.setPosition(pickup.position.x, pickup.position.y);
+
+test('a power-up appears after its interval, wholly on the floor and away from the player', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    scene.powerUps.update(9.9);
+    assert.equal(scene.pickups().length, 0);
+    // The placement is random, so check it over many pickups; each expires to make room for the next.
+    for (let i = 0; i < 50; i++) {
+        const { x, y } = placePickup(scene).position;
+        assert.ok(Math.abs(x) <= 448 - 12 && Math.abs(y) <= 240 - 12, `inside the floor at ${x}, ${y}`);
+        assert.ok(Math.hypot(x, y) >= 120, `away from the player at ${x}, ${y}`);
+        stepPickups(scene, POWER_UP_CONFIG.lifetimeSeconds);
+        assert.equal(scene.pickups().length, 0);
+    }
+});
+
+test('combat prewarms one pickup, and pickups draw beneath the enemies', () => {
+    const scene = arena(1);
+    const created = counted(scene.powerUps.pickupPrefab);
+    scene.combat.start();
+    assert.equal(created.created, 1);
+    placePickup(scene);
+    assert.equal(created.created, 1, 'the prewarmed pickup is used');
+    const names = scene.floor.children.map(child => child.name);
+    assert.ok(names.indexOf('PowerUps') < names.indexOf('Enemies'), names.join(', '));
+});
+
+test('touching a power-up takes it and fires the spread at twice the rate for 5 seconds', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const pickup = placePickup(scene);
+    standOn(scene, pickup);
+    const { x, y } = scene.player.position;
+    scene.spawn({ x: x > 0 ? x - 100 : x + 100, y });
+    stepPickups(scene, 0);
+    assert.equal(scene.pickups().length, 0);
+    assert.equal(scene.autoShoot.boostRemainingSeconds, 5);
+    scene.autoShoot.lateUpdate(0.25);
+    assert.equal(scene.bullets().length, 3);
+    scene.autoShoot.lateUpdate(0.25);
+    assert.equal(scene.bullets().length, 6);
+    for (let i = 0; i < 18; i++) scene.autoShoot.lateUpdate(0.25);
+    assert.equal(scene.autoShoot.boostRemainingSeconds, 0);
+    const count = scene.bullets().length;
+    scene.autoShoot.lateUpdate(0.5);
+    assert.equal(scene.bullets().length, count + 1);
+});
+
+test('an untouched power-up expires after its lifetime, and the next comes a full interval later', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    placePickup(scene);
+    scene.powerUps.update(100);
+    assert.equal(scene.pickups().length, 1, 'one at most');
+    stepPickups(scene, 7.9);
+    assert.equal(scene.pickups().length, 1);
+    stepPickups(scene, 0.1);
+    assert.equal(scene.pickups().length, 0);
+    assert.equal(scene.autoShoot.boostRemainingSeconds, 0);
+    scene.powerUps.update(9.9);
+    assert.equal(scene.pickups().length, 0);
+    scene.powerUps.update(0.1);
+    assert.equal(scene.pickups().length, 1);
+});
+
+test('a dead player takes no power-up and cannot be boosted', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const pickup = placePickup(scene);
+    scene.health.takeDamage(100);
+    standOn(scene, pickup);
+    stepPickups(scene, 0);
+    assert.equal(scene.pickups().length, 1);
+    scene.autoShoot.activateBoost();
+    assert.equal(scene.autoShoot.boostRemainingSeconds, 0);
+});
+
+test('halted combat neither places, expires nor hands out power-ups', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const pickup = placePickup(scene);
+    scene.combat.halt();
+    standOn(scene, pickup);
+    stepPickups(scene, 100);
+    assert.equal(scene.pickups().length, 1);
+    assert.equal(scene.autoShoot.boostRemainingSeconds, 0);
+    scene.powerUps.update(100);
+    assert.deepEqual(scene.pickups(), [pickup]);
+});
+
+test('a dashing player still takes a power-up', t => {
+    const scene = dashScene(t);
+    scene.combat.start();
+    const pickup = placePickup(scene);
+    holdKey(KeyCode.KEY_D);
+    press(KeyCode.SPACE);
+    scene.controller.update(0.05);
+    releaseKey(KeyCode.KEY_D);
+    assert.equal(scene.player.getComponent(CombatBody).isIntangible, true);
+    standOn(scene, pickup);
+    stepPickups(scene, 0);
+    assert.equal(scene.autoShoot.boostRemainingSeconds, 5);
+});
+
+test('scene teardown removes every power-up', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const pickup = placePickup(scene);
+    const container = scene.floor.children.find(child => child.name === 'PowerUps');
+    scene.powerUps.onDestroy();
+    assert.equal(pickup.valid, false);
+    assert.equal(container.valid, false);
+});
+
+test('a power-up spawner refuses a pickup prefab without its components and a second context', () => {
+    const floor = new Node('Floor'); floor.addComponent(UITransform);
+    const powerUps = floor.addComponent(PowerUpSpawnController);
+    powerUps.pickupPrefab = new Prefab('Bare');
+    powerUps.configure(POWER_UP_CONFIG);
+    assert.throws(() => powerUps.onLoad(), /pickup prefab with CombatBody and PowerUpPickup/);
+    const context = { halted: false, getPlayer: () => null, collect() {} };
+    powerUps.initialize(context);
+    assert.throws(() => powerUps.initialize(context), /already initialized/);
+});
+
+test('boosting auto-shoot before it loads throws', () => {
+    const autoShoot = new Node('Player').addComponent(PlayerAutoShoot);
+    assert.throws(() => autoShoot.activateBoost(), /must load before it is boosted/);
 });
 
 const { ShotSound } = load('audio/ShotSound.ts');

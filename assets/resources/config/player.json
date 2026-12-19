@@ -5,7 +5,13 @@
   "autoShoot": {
     "rangePixels": 300,
     "intervalSeconds": 0.5,
-    "projectile": { "speedPixelsPerSecond": 240, "damage": 10, "lifetimeSeconds": 5 }
+    "projectile": { "speedPixelsPerSecond": 240, "damage": 10, "lifetimeSeconds": 5 },
+    "boost": {
+      "durationSeconds": 5,
+      "fireRateMultiplier": 2,
+      "shotCount": 3,
+      "spacingDegrees": 15
+    }
   },
   "dash": {
     "speedPixelsPerSecond": 960,

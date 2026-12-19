@@ -6,6 +6,7 @@ import { MatchController } from '../match/MatchController';
 import { PlayerAutoShoot } from '../player/PlayerAutoShoot';
 import { PlayerController } from '../player/PlayerController';
 import { PlayerDash } from '../player/abilities/PlayerDash';
+import { PowerUpSpawnController } from '../powerup/PowerUpSpawnController';
 import { readGameplayConfig } from './GameplayConfig';
 
 const { ccclass, property, executionOrder } = _decorator;
@@ -27,6 +28,9 @@ export class GameplayConfigSource extends Component {
 
     @property(EnemySpawnController)
     enemySpawner: EnemySpawnController | null = null;
+
+    @property(PowerUpSpawnController)
+    powerUpSpawner: PowerUpSpawnController | null = null;
 
     // A node, not its components: the scene's player is a linked prefab instance, whose components a scene
     // can reference only through prefab override records.
@@ -57,6 +61,7 @@ export class GameplayConfigSource extends Component {
         const files = { match, player, enemies };
         if (!this.match) throw new Error(`${owner} is missing its match reference.`);
         if (!this.enemySpawner) throw new Error(`${owner} is missing its enemy spawner reference.`);
+        if (!this.powerUpSpawner) throw new Error(`${owner} is missing its power-up spawner reference.`);
         const playerController = this.player?.getComponent(PlayerController) ?? null;
         const autoShoot = this.player?.getComponent(PlayerAutoShoot) ?? null;
         if (!playerController || !autoShoot) {
@@ -65,6 +70,7 @@ export class GameplayConfigSource extends Component {
         const config = readGameplayConfig(files);
         this.match.configure(config.match);
         this.enemySpawner.configure(config.enemySpawner, config.enemies);
+        this.powerUpSpawner.configure(config.powerUpSpawner);
         playerController.configure(config.player);
         autoShoot.configure(config.player.autoShoot);
         // Dash is an optional ability; a player without it ignores its values.

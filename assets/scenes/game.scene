@@ -344,6 +344,9 @@
         "__id__": 13
       },
       {
+        "__id__": 93
+      },
+      {
         "__id__": 14
       }
     ],
@@ -982,6 +985,9 @@
     },
     "enemySpawner": {
       "__id__": 13
+    },
+    "powerUpSpawner": {
+      "__id__": 93
     },
     "player": {
       "__id__": 8
@@ -2660,5 +2666,20 @@
       "__id__": 28
     },
     "_id": "10de0fcc-fecd-4f0a-94ba-d5f3de40b429"
+  },
+  {
+    "__type__": "c6940Qj6IlCDZnViKT2F3Qh",
+    "_name": "",
+    "_objFlags": 0,
+    "node": {
+      "__id__": 7
+    },
+    "_enabled": true,
+    "__prefab": null,
+    "pickupPrefab": {
+      "__uuid__": "629c62e3-4288-4f91-a9a3-7cac2cfd79c7",
+      "__expectedType__": "cc.Prefab"
+    },
+    "_id": "ZdDeGKRdFLbcUV4JpD9bMG"
   }
 ]

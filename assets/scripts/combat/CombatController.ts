@@ -4,6 +4,8 @@ import { EventService } from '../../framework/services/event/EventService';
 import type { ProjectileConfig } from '../config/GameplayConfig';
 import { EnemySpawnController } from '../enemy/EnemySpawnController';
 import { PlayerAutoShoot } from '../player/PlayerAutoShoot';
+import type { PickupContext } from '../powerup/PickupContext';
+import { PowerUpSpawnController } from '../powerup/PowerUpSpawnController';
 import { ProjectileSpawner } from '../projectile/ProjectileSpawner';
 import { CombatBody } from './CombatBody';
 import type { CombatContext, CombatTarget, PlayerCombatContext, ProjectileContext } from './CombatContext';
@@ -22,11 +24,12 @@ const PREWARMED_EFFECTS_PER_PREFAB = 8;
 const NO_TARGETS: readonly CombatTarget[] = Object.freeze([]);
 
 /**
- * Scene composition root: supplies target access and projectile creation to enemy behaviors and the player.
- * Each attack brings its own projectile prefab; this decides only which opponents a projectile may hit.
+ * Scene composition root: supplies target access and projectile creation to enemy behaviors and the player, and
+ * the player to power-up pickups. Each attack brings its own projectile prefab; this decides only which opponents
+ * a projectile may hit.
  */
 @ccclass('CombatController')
-@requireComponent([UITransform, EnemySpawnController])
+@requireComponent([UITransform, EnemySpawnController, PowerUpSpawnController])
 export class CombatController extends Component implements CombatContext {
     /** Emitted by this component after a successful launch, with the weapon's selected ShotSound. Prewarming emits nothing. */
     static readonly SHOT_FIRED = 'combat-shot-fired';
@@ -55,11 +58,12 @@ export class CombatController extends Component implements CombatContext {
     start(): void {
         this.floor = this.getComponent(UITransform);
         const spawner = this.getComponent(EnemySpawnController);
+        const powerUps = this.getComponent(PowerUpSpawnController);
         this.playerHealth = this.player?.getComponent(HealthController) ?? null;
         this.playerBody = this.player?.getComponent(CombatBody) ?? null;
         const autoShoot = this.player?.getComponent(PlayerAutoShoot) ?? null;
-        if (!this.floor || !spawner || !this.playerHealth || !this.playerBody || !autoShoot) {
-            throw new Error('Combat requires a floor UITransform, EnemySpawnController and a player with HealthController, CombatBody and PlayerAutoShoot.');
+        if (!this.floor || !spawner || !powerUps || !this.playerHealth || !this.playerBody || !autoShoot) {
+            throw new Error('Combat requires a floor UITransform, EnemySpawnController, PowerUpSpawnController and a player with HealthController, CombatBody and PlayerAutoShoot.');
         }
         if (this.player?.parent !== this.node) {
             throw new Error(`Combat requires the player "${this.player?.name}" to be a direct child of the floor "${this.node.name}", so its position is floor-local.`);
@@ -92,9 +96,17 @@ export class CombatController extends Component implements CombatContext {
             fireProjectile: (prefab, projectile, position, direction, shotSound = ShotSound.SmallLaser) =>
                 this.spawnProjectile(prefab, projectile, position, direction, playerProjectiles, shotSound),
         };
+        // Pickups see the player as enemies do: getTarget() is null once it is dead or combat has halted or ended.
+        const pickupContext: PickupContext = {
+            get halted() { return isHalted(); },
+            getPlayer: () => this.getTarget(),
+            collect: () => autoShoot.activateBoost(),
+        };
         spawner.initialize(this);
         autoShoot.initialize(playerContext);
+        powerUps.initialize(pickupContext);
         this.prewarm(spawner, projectiles);
+        powerUps.prewarm();
     }
 
     get bounds(): Bounds {
