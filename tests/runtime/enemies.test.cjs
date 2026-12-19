@@ -6,24 +6,40 @@ const test = require('node:test');
 // Use the compiler bundled with the installed editor, without adding a project dependency.
 const ts = require(process.env.COCOS_TYPESCRIPT_PATH || 'typescript');
 
+// Plain {x, y, z(, w)} values, so tests can compare them deeply, with a hidden clone() as Cocos vectors have.
+function vector(values) {
+    return Object.defineProperty({ ...values }, 'clone', { value() { return vector(this); } });
+}
 class Node {
     constructor(name = '') {
         this.name = name; this.components = []; this.children = []; this.events = new Map();
-        this.position = { x: 0, y: 0, z: 0 }; this._active = true; this.valid = true; this.layer = 0;
-        this.angle = 0; this.scale = { x: 1, y: 1, z: 1 };
+        this.position = vector({ x: 0, y: 0, z: 0 }); this._active = true; this.valid = true; this.layer = 0;
+        this.angle = 0; this.scale = vector({ x: 1, y: 1, z: 1 }); this.rotation = vector({ x: 0, y: 0, z: 0, w: 1 });
     }
     get activeInHierarchy() { return this.active && (!this.parent || this.parent.activeInHierarchy); }
     get active() { return this._active; }
+    // Like Cocos activation: every component not yet loaded runs onLoad, then every enabled one runs onEnable.
+    // Deactivation runs onDisable only on components that have loaded.
     set active(value) {
         if (value === this._active) return;
         this._active = value;
-        for (const c of this.components) {
-            if (value) c.onEnable?.(); else c.onDisable?.();
+        if (value) {
+            for (const c of this.components) if (!c.loaded) c.onLoad?.();
+            for (const c of this.components) if (c.enabled) c.onEnable?.();
+        } else {
+            for (const c of this.components) if (c.loaded && c.enabled) c.onDisable?.();
         }
     }
     get parent() { return this._parent; }
     set parent(value) { this.removeFromParent(); this._parent = value; value?.children.push(this); }
-    addComponent(Type) { const c = new Type(); c.node = this; this.components.push(c); return c; }
+    // Records when onLoad runs, whether a test calls it or activation does, so activation never loads twice.
+    addComponent(Type) {
+        const c = new Type(); c.node = this; this.components.push(c);
+        const onLoad = c.onLoad;
+        if (onLoad) c.onLoad = function () { this.loaded = true; return onLoad.apply(this, arguments); };
+        else c.loaded = true;
+        return c;
+    }
     getComponent(Type) { return this.components.find(c => c instanceof Type) ?? null; }
     getComponents(Type) { return this.components.filter(c => c instanceof Type); }
     getComponentInChildren(Type) {
@@ -33,8 +49,10 @@ class Node {
         }
         return null;
     }
-    setPosition(x, y, z = 0) { this.position = { x, y, z }; }
-    setScale(x, y = x, z = 1) { this.scale = { x, y, z }; }
+    // Like Cocos, also takes a vector.
+    setPosition(x, y, z = 0) { this.position = typeof x === 'object' ? vector(x) : vector({ x, y, z }); }
+    setScale(x, y = x, z = 1) { this.scale = typeof x === 'object' ? vector(x) : vector({ x, y, z }); }
+    setRotation(rotation) { this.rotation = vector(rotation); }
     addChild(child) { child.parent = this; }
     getSiblingIndex() { return this.parent ? this.parent.children.indexOf(this) : 0; }
     setSiblingIndex(index) {
@@ -87,6 +105,7 @@ class UITransform extends Component {
 }
 class Color { constructor(r = 255, g = 255, b = 255, a = 255) { Object.assign(this, { r, g, b, a }); } }
 class Sprite extends Component { color = new Color(); fillRange = 0; }
+class UIOpacity extends Component { opacity = 255; }
 class Label extends Component { string = ''; }
 class ProgressBar extends Component { progress = 0; }
 class Button extends Component { static EventType = { CLICK: 'click' }; }
@@ -108,6 +127,9 @@ const director = {
     loadScene(name, onLaunched) { this.loads.push({ name, onLaunched }); return true; },
     persistRootNodes: [],
     addPersistRootNode(node) { this.persistRootNodes.push(node); },
+    // Each call reports a new frame, so values cached per frame are always fresh, unless a test pins the frame.
+    frames: 0, pinnedFrame: null,
+    getTotalFrames() { return this.pinnedFrame ?? ++this.frames; },
 };
 const loggedErrors = [];
 // Counts references like a Cocos asset; create() plays instantiate.
@@ -129,7 +151,7 @@ const resources = {
 };
 class JsonAsset { name = ''; json = null; }
 const cc = {
-    Component, Node, UITransform, Prefab, JsonAsset, Asset: class {}, resources, assetManager: { getBundle: () => null }, Vec3: class {}, Color, Sprite, Label, ProgressBar, Button, input, Input, KeyCode, Enum: values => values,
+    Component, Node, UITransform, Prefab, JsonAsset, Asset: class {}, resources, assetManager: { getBundle: () => null }, Vec3: class {}, Color, Sprite, UIOpacity, Label, ProgressBar, Button, input, Input, KeyCode, Enum: values => values,
     director, error: (...args) => loggedErrors.push(args),
     isValid: node => node.valid,
     instantiate: prefab => prefab.create(),
@@ -177,6 +199,9 @@ const { ChaserVisual } = load('enemy/visuals/ChaserVisual.ts');
 const { ShooterVisual } = load('enemy/visuals/ShooterVisual.ts');
 const { MatchController } = load('match/MatchController.ts');
 const { GameplayConfigSource } = load('config/GameplayConfigSource.ts');
+const { FadeOutEffect } = load('fx/FadeOutEffect.ts');
+const { spawnEffect } = load('fx/spawnEffect.ts');
+const { PoolService } = load('../framework/services/pool/PoolService.ts');
 const bounds = { left: -448, right: 448, bottom: -240, top: 240 };
 // Gameplay config values these tests were written against. They match the shipped files in assets/config, except
 // spawning, whose interval and limit each test sets for itself.
@@ -210,15 +235,20 @@ function target() {
             shots.push({ prefab, projectile, position: { ...position }, direction: { ...direction } }) };
     return { node, health, snapshot, shots, context };
 }
+// An enemy loaded and enabled as Cocos activation would. Releasing it on death detaches it, as the spawner's pool
+// does, and counts the release.
 function enemy(context, behaviors, config = enemyConfig('Enemy')) {
     const node = new Node('Enemy');
     node.addComponent(HealthController);
     node.addComponent(CombatBody).radiusPixels = 16;
-    const actor = node.addComponent(EnemyController); actor.initialize(context, config);
+    node.releaseCalls = 0;
+    const release = () => { node.releaseCalls++; node.active = false; node.removeFromParent(); };
+    const actor = node.addComponent(EnemyController); actor.initialize(context, config, release);
     for (const Type of behaviors) node.addComponent(Type);
     const attack = node.getComponent(SingleShotAttack);
     if (attack) attack.projectilePrefab = enemyBullet;
     for (const component of node.components) component.onLoad?.();
+    for (const component of node.components) component.onEnable?.();
     return node;
 }
 
@@ -249,7 +279,7 @@ test('stationary shooter waits for its interval and captures a new direction for
     assert.deepEqual(node.position, { x: 100, y: 0, z: 0 });
     node.getComponent(HealthController).takeDamage(30);
     attack.update(10); assert.equal(player.shots.length, 2);
-    assert.equal(node.destroyCalls, 1);
+    assert.equal(node.releaseCalls, 1);
 });
 
 test('a shooter reports its charge and announces each shot with its direction', () => {
@@ -297,19 +327,23 @@ test('coincident shooter and player positions never produce an invalid projectil
     assert.equal(player.shots.length, 0);
 });
 
-test('projectile controller applies a swept hit once and removes the projectile immediately', () => {
+test('projectile controller applies a swept hit once and releases the projectile immediately', () => {
     const player = target();
     const container = new Node('Projectiles');
     const node = new Node('Bullet'); node.parent = container;
     node.addComponent(CombatBody).radiusPixels = 4;
     const flight = node.addComponent(ProjectileController);
-    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] }, PROJECTILE);
+    let releases = 0;
+    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] },
+        PROJECTILE, () => releases++);
     flight.lateUpdate(1);
     assert.equal(player.health.currentHealth, 90);
-    assert.equal(container.children.length, 0);
-    assert.equal(node.active, false);
-    // Cocos won't update a deactivated node again; the flight model also prevents repeated hits.
-    assert.equal(node.destroyCalls, 1);
+    assert.equal(releases, 1);
+    // The finished flight is over: further updates neither hit nor release again.
+    flight.lateUpdate(1);
+    assert.equal(player.health.currentHealth, 90);
+    assert.equal(releases, 1);
+    assert.equal(flight.direction, null);
 });
 
 test('combat provider converts world position to floor space and rejects dead or destroyed targets', () => {
@@ -349,7 +383,7 @@ test('spawner supplies context before activation, shares its population limit, a
             node.addComponent(CombatBody); node.addComponent(HealthController); node.addComponent(EnemyController);
             return node;
         };
-        return { name, data: create(), create };
+        return new Prefab(name, create);
     }
     spawner.enemyPrefabs = [prefab('Chaser'), prefab('Shooter')];
     spawner.configure(spawnerConfig(2), enemyConfigs('Chaser', 'Shooter'));
@@ -358,7 +392,6 @@ test('spawner supplies context before activation, shares its population limit, a
     assert.equal(enemies.children.length, 2);
     const first = enemies.children[0];
     assert.equal(first.getComponent(EnemyController).combatContext, player.context);
-    for (const component of first.components) component.onLoad?.();
     spawner.update(10);
     first.getComponent(HealthController).takeDamage(30);
     assert.equal(enemies.children.length, 1);
@@ -379,6 +412,7 @@ function addPlayerVisuals(player) {
     });
     player.addComponent(PlayerDeathEffect).effect = new Prefab('Explosion');
     for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onLoad();
+    for (const Type of [SpriteTint, HitFlash, PlayerDashVisual, PlayerDeathEffect]) player.getComponent(Type).onEnable?.();
 }
 function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {}) {
     const floor = new Node('Floor'); floor.setPosition(400, 200);
@@ -391,7 +425,7 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {})
         node.addComponent(HealthController); node.addComponent(EnemyController);
         return node;
     };
-    spawner.enemyPrefabs = [{ name: 'Enemy', data: createEnemy(), create: createEnemy }];
+    spawner.enemyPrefabs = [new Prefab('Enemy', createEnemy)];
     spawner.configure(spawnerConfig(maxEnemies), enemyConfigs('Enemy'));
     const player = new Node('Player'); player.parent = floor;
     const health = player.addComponent(HealthController);
@@ -418,16 +452,13 @@ function arena(maxEnemies, { controlled = false, dashKey = KeyCode.SPACE } = {})
     combat.player = player;
     spawner.onLoad();
     const container = name => floor.children.find(child => child.name === name)?.children ?? [];
-    // Spawns every free slot, loads the new enemies as Cocos activation would, and places them.
+    // Spawns every free slot, which activates the new enemies, and places them.
     const spawn = (...positions) => {
         const before = container('Enemies').length;
         spawner.update(100);
         const added = container('Enemies').slice(before);
         assert.equal(added.length, positions.length);
-        added.forEach((node, i) => {
-            for (const component of node.components) component.onLoad?.();
-            node.setPosition(positions[i].x, positions[i].y);
-        });
+        added.forEach((node, i) => node.setPosition(positions[i].x, positions[i].y));
         return added;
     };
     return { floor, spawner, player, health, autoShoot, combat, controller, dash, spawn,
@@ -438,12 +469,11 @@ const flyAll = (scene, seconds) => {
     for (const bullet of [...scene.bullets()]) bullet.getComponent(ProjectileController).lateUpdate(seconds);
 };
 
-test('spawner reports only active, living, loaded enemies with copied floor-local positions', () => {
-    const scene = arena(4);
+test('spawner reports only active, living enemies with copied floor-local positions', () => {
+    const scene = arena(3);
     scene.combat.start();
     scene.spawner.update(100);
-    const [living, inactive, destroyed, unloaded] = scene.enemies();
-    for (const node of [living, inactive, destroyed]) for (const component of node.components) component.onLoad?.();
+    const [living, inactive, destroyed] = scene.enemies();
     living.setPosition(10, 20); inactive.active = false; destroyed.destroy();
     const targets = scene.spawner.getLivingTargets();
     assert.equal(targets.length, 1);
@@ -452,10 +482,9 @@ test('spawner reports only active, living, loaded enemies with copied floor-loca
     assert.equal(targets[0].health, living.getComponent(HealthController));
     living.setPosition(99, 99);
     assert.deepEqual(targets[0].position, { x: 10, y: 20 });
-    assert.ok(unloaded.getComponent(EnemyController).isDead);
     living.getComponent(HealthController).takeDamage(30);
     assert.deepEqual(scene.spawner.getLivingTargets(), []);
-    assert.equal(scene.enemies().length, 3);
+    assert.equal(scene.enemies().length, 2);
     scene.spawner.onDestroy();
     assert.deepEqual(scene.spawner.getLivingTargets(), []);
 });
@@ -761,6 +790,7 @@ const behave = (node, ...behaviors) => {
         const behavior = node.addComponent(Type);
         if (behavior instanceof SingleShotAttack) behavior.projectilePrefab = enemyBullet;
         behavior.onLoad();
+        behavior.onEnable?.();
     }
     return node;
 };
@@ -1397,8 +1427,8 @@ function viewedBullet(container, effects = {}) {
 test('a projectile turns its art, not its root, to its travel direction', () => {
     for (const [direction, angle] of [[{ x: 0, y: 1 }, 0], [{ x: 1, y: 0 }, -90], [{ x: -1, y: 0 }, 90], [{ x: 0, y: -1 }, -180]]) {
         const { node, flight, art, view } = viewedBullet(new Node('Projectiles'));
-        flight.initialize({ x: 0, y: 0 }, direction, { bounds, halted: false, getTargets: () => [] }, PROJECTILE);
-        view.start();
+        flight.initialize({ x: 0, y: 0 }, direction, { bounds, halted: false, getTargets: () => [] }, PROJECTILE, () => {});
+        view.onEnable();
         near(art.angle, angle);
         assert.equal(node.angle, 0, 'the root stays unrotated');
     }
@@ -1407,9 +1437,11 @@ test('a projectile turns its art, not its root, to its travel direction', () => 
 test('a projectile spawns its launch effect where it is fired and its impact effect where it stops', () => {
     const player = target();
     const container = new Node('Projectiles');
-    const { flight, view } = viewedBullet(container, { launchEffect: new Prefab('Launch'), impactEffect: new Prefab('Impact') });
-    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] }, PROJECTILE);
-    view.start();
+    const { node, flight, view } = viewedBullet(container, { launchEffect: new Prefab('Launch'), impactEffect: new Prefab('Impact') });
+    // Detaches on release, as the projectile pool does.
+    flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => [player.snapshot] },
+        PROJECTILE, () => node.removeFromParent());
+    view.onEnable();
     assert.deepEqual(named(container, 'Launch')[0].position, { x: -100, y: 0, z: 0 });
     flight.lateUpdate(1);
     const [impact] = named(container, 'Impact');
@@ -1427,7 +1459,7 @@ test('a projectile announces where it stopped and whether it hit', () => {
         const flight = node.addComponent(ProjectileController);
         const finishes = [];
         node.on(ProjectileController.FINISHED, finish => finishes.push({ finish, parent: node.parent }));
-        flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => targets }, PROJECTILE);
+        flight.initialize({ x: -100, y: 0 }, { x: 1, y: 0 }, { bounds, halted: false, getTargets: () => targets }, PROJECTILE, () => {});
         flight.lateUpdate(10);
         assert.equal(finishes.length, 1);
         assert.equal(finishes[0].finish.hit, hit);
@@ -1596,7 +1628,7 @@ test('an enemy hit flash tints the sprite on its body child and restores it', ()
     const { body, tint } = enemyArt(node);
     const flash = node.addComponent(HitFlash);
     flash.tint = tint; flash.color = new Color(255, 60, 60); flash.durationSeconds = 0.1;
-    flash.onLoad();
+    flash.onLoad(); flash.onEnable();
     node.getComponent(HealthController).takeDamage(10);
     assert.deepEqual(rgb(body), { r: 255, g: 60, b: 60 });
     flash.update(0.1);
@@ -1608,12 +1640,12 @@ test('a hit flash with no sprite tint to drive fails on load', () => {
     assert.throws(() => node.addComponent(HitFlash).onLoad(), /SpriteTint/);
 });
 
-test('an enemy pops in when it loads and swells on each damaging hit', () => {
+test('an enemy pops in when it appears and swells on each damaging hit', () => {
     const node = enemy(target().context, []);
     const { art } = enemyArt(node);
     const pop = node.addComponent(PopScale);
     Object.assign(pop, { target: art, popSeconds: 0.2, punchSeconds: 0.1, punchScale: 1.3 });
-    pop.onLoad();
+    pop.onLoad(); pop.onEnable();
     near(art.scale.x, 0);
     pop.update(0.2);
     assert.deepEqual(art.scale, { x: 1, y: 1, z: 1 });
@@ -1632,7 +1664,7 @@ test('enemy effects play its arrival and death in the floor, never in the enemy 
     const node = enemy(target().context, []); node.parent = enemies; node.setPosition(40, -20);
     const effects = node.addComponent(EnemyEffects);
     effects.arrivalEffect = new Prefab('Arrival'); effects.deathEffect = new Prefab('Explosion');
-    effects.onLoad(); effects.start();
+    effects.onLoad(); effects.onEnable();
     const placed = name => floor.children.filter(child => child.name === name).map(child => child.position);
     assert.deepEqual(placed('Arrival'), [{ x: 40, y: -20, z: 0 }]);
     node.getComponent(HealthController).takeDamage(10);
@@ -1647,7 +1679,7 @@ test('enemy effects need a death effect; the arrival effect is optional', () => 
     assert.throws(() => node.addComponent(EnemyEffects).onLoad(), /death effect/);
     const floor = new Node('Floor'); const enemies = new Node('Enemies'); enemies.parent = floor; node.parent = enemies;
     const effects = node.addComponent(EnemyEffects); effects.deathEffect = new Prefab('Explosion');
-    effects.onLoad(); effects.start();
+    effects.onLoad(); effects.onEnable();
     assert.equal(floor.children.length, 1, 'no arrival effect is spawned without one');
 });
 
@@ -1759,7 +1791,7 @@ function configuredScene() {
         node.addComponent(HealthController); node.addComponent(EnemyController);
         return node;
     };
-    spawner.enemyPrefabs = [{ name: 'ChaserEnemy', data: createEnemy(), create: createEnemy }];
+    spawner.enemyPrefabs = [new Prefab('ChaserEnemy', createEnemy)];
     const match = new Node('World').addComponent(MatchController);
     Object.assign(match, { combat: floor.addComponent(CombatController), player });
     const source = new Node('World').addComponent(GameplayConfigSource);
@@ -1832,10 +1864,12 @@ test('an enemy behaviour without its config section fails on load, naming the en
     assert.throws(() => chase.onLoad(), /Enemy "ShooterEnemy" has ChaseMovement but enemies\.json has no prefabs\.ShooterEnemy\.chase\./);
 });
 
-test('an enemy fails on load when it was not initialized with its gameplay config', () => {
+test('an enemy fails on activation when it was not initialized with its gameplay config', () => {
     const node = new Node('Enemy');
     node.addComponent(HealthController);
-    assert.throws(() => node.addComponent(EnemyController).onLoad(), /must be initialized with its gameplay config/);
+    const controller = node.addComponent(EnemyController);
+    controller.onLoad();
+    assert.throws(() => controller.onEnable(), /must be initialized with its gameplay config/);
 });
 
 test('each projectile takes speed, damage and lifetime from the attack that fired it', () => {
@@ -1858,4 +1892,194 @@ test('each projectile takes speed, damage and lifetime from the attack that fire
     assert.equal(stray.active, true);
     flyAll(scene, 0.2);
     assert.equal(stray.active, false, 'removed when its half-second lifetime ends');
+});
+
+// Pooling: finished projectiles, effects and dead enemies are reused, and every reuse starts afresh.
+
+test('every projectile in a frame shares one enemy list, collected again after a death or in a new frame', t => {
+    const scene = arena(2);
+    scene.combat.start();
+    const [first, second] = scene.spawn({ x: 100, y: 0 }, { x: -100, y: 0 });
+    director.pinnedFrame = 1; t.after(() => { director.pinnedFrame = null; });
+    const targets = scene.spawner.getLivingTargets();
+    assert.equal(targets.length, 2);
+    assert.equal(scene.spawner.getLivingTargets(), targets, 'the same frame reuses the list');
+    first.getComponent(HealthController).takeDamage(30);
+    assert.deepEqual(scene.spawner.getLivingTargets().map(target => target.health), [second.getComponent(HealthController)],
+        'a death drops the enemy within the frame');
+    second.setPosition(-50, 0);
+    director.pinnedFrame = 2;
+    assert.deepEqual(scene.spawner.getLivingTargets()[0].position, { x: -50, y: 0 }, 'a new frame reads current positions');
+});
+
+test('a bullet later in the frame flies past an enemy an earlier bullet killed', t => {
+    const scene = arena(1);
+    scene.combat.start();
+    const [enemy] = scene.spawn({ x: 100, y: 0 });
+    enemy.getComponent(HealthController).takeDamage(20);
+    scene.autoShoot.lateUpdate(0.5); scene.autoShoot.lateUpdate(0.5);
+    assert.equal(scene.bullets().length, 2);
+    director.pinnedFrame = 1; t.after(() => { director.pinnedFrame = null; });
+    flyAll(scene, 1);
+    assert.equal(enemy.getComponent(EnemyController).isDead, true);
+    assert.equal(scene.bullets().length, 1, 'the second bullet is still flying');
+});
+
+test('a killed enemy is reused for the next spawn of its prefab, starting a fresh life', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const [enemy] = scene.spawn({ x: 100, y: 0 });
+    enemy.getComponent(HealthController).takeDamage(30);
+    assert.equal(scene.enemies().length, 0);
+    assert.equal(enemy.active, false);
+    const [again] = scene.spawn({ x: -100, y: 0 });
+    assert.equal(again, enemy, 'the same node comes back');
+    const health = again.getComponent(HealthController);
+    assert.equal(health.currentHealth, 30);
+    assert.equal(again.getComponent(EnemyController).combatContext, scene.combat);
+    assert.equal(scene.spawner.getLivingTargets().length, 1);
+    health.takeDamage(30);
+    assert.equal(scene.enemies().length, 0, 'the reused enemy dies and frees its slot again');
+});
+
+test('a reused enemy starts its next life with its contact cooldown ready and its shot uncharged', () => {
+    const player = target();
+    const node = enemy(player.context, [ContactDamage, SingleShotAttack]);
+    const contact = node.getComponent(ContactDamage);
+    const attack = node.getComponent(SingleShotAttack);
+    contact.lateUpdate(0);
+    attack.update(1.5);
+    assert.equal(player.health.currentHealth, 90);
+    assert.equal(attack.chargeProgress, 0.75);
+    node.getComponent(HealthController).takeDamage(30);
+    assert.equal(node.getComponent(EnemyController).combatContext, null, 'a released enemy has no context');
+    node.getComponent(EnemyController).initialize(player.context, enemyConfig('Enemy'), () => {});
+    node.active = true;
+    assert.equal(node.getComponent(HealthController).currentHealth, 30);
+    assert.equal(attack.chargeProgress, 0);
+    contact.lateUpdate(0);
+    assert.equal(player.health.currentHealth, 80, 'contact hits at once again');
+});
+
+test('a reused enemy looks new: untinted, popping in, facing as authored, with its arrival effect again', () => {
+    const floor = new Node('Floor');
+    const enemies = new Node('Enemies'); enemies.parent = floor;
+    const node = enemy(target().context, []); node.parent = enemies; node.setPosition(40, -20);
+    const { art, body, tint } = enemyArt(node);
+    const thruster = new Node('Thruster'); thruster.parent = art;
+    const flash = node.addComponent(HitFlash); flash.tint = tint;
+    const pop = node.addComponent(PopScale); pop.target = art;
+    const chaser = node.addComponent(ChaserVisual); Object.assign(chaser, { art, thruster });
+    const effects = node.addComponent(EnemyEffects);
+    effects.arrivalEffect = new Prefab('Arrival'); effects.deathEffect = new Prefab('Explosion');
+    for (const component of [flash, pop, chaser, effects]) { component.onLoad(); component.onEnable(); }
+    pop.update(1);
+    node.setPosition(60, -20); chaser.lateUpdate(0.016); chaser.lateUpdate(0.016);
+    node.setPosition(60, 0); chaser.lateUpdate(0.016);
+    assert.notEqual(art.angle, 0);
+    assert.equal(thruster.active, true);
+    node.getComponent(HealthController).takeDamage(30);
+    assert.notDeepEqual(rgb(body), { r: 255, g: 255, b: 255 }, 'the lethal hit flashes');
+    node.getComponent(EnemyController).initialize(target().context, enemyConfig('Enemy'), () => {});
+    node.parent = enemies; node.setPosition(-30, 10);
+    node.active = true;
+    assert.deepEqual(rgb(body), { r: 255, g: 255, b: 255 });
+    near(art.scale.x, 0);
+    assert.equal(art.angle, 0);
+    assert.equal(thruster.active, false);
+    assert.deepEqual(named(floor, 'Arrival').map(arrival => arrival.position), [{ x: 40, y: -20, z: 0 }, { x: -30, y: 10, z: 0 }]);
+});
+
+test('a finished projectile is reused for the next shot of its prefab, with a fresh flight', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 0 }, { x: 1, y: 0 });
+    const [first] = scene.bullets();
+    flyAll(scene, 1);
+    assert.equal(scene.health.currentHealth, 90);
+    assert.equal(scene.bullets().length, 0);
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: 100, y: 0 }, { x: -1, y: 0 });
+    assert.deepEqual(scene.bullets(), [first], 'the same node comes back');
+    assert.deepEqual(first.position, { x: 100, y: 0, z: 0 });
+    flyAll(scene, 1);
+    assert.equal(scene.health.currentHealth, 80);
+    scene.combat.fireProjectile(playerBullet, PROJECTILE, { x: 100, y: 0 }, { x: -1, y: 0 });
+    assert.notEqual(scene.bullets()[0], first, 'another prefab has its own pool');
+});
+
+test('a reused projectile turns to its new direction and plays its launch effect again', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    const viewed = new Prefab('Viewed', () => {
+        const node = new Node('Viewed'); node.addComponent(CombatBody).radiusPixels = 4;
+        node.addComponent(ProjectileController);
+        const art = new Node('Art'); art.parent = node;
+        Object.assign(node.addComponent(ProjectileView), { art, launchEffect: new Prefab('Launch') });
+        return node;
+    });
+    scene.combat.fireProjectile(viewed, PROJECTILE, { x: 0, y: 100 }, { x: 0, y: -1 });
+    const [bullet] = scene.bullets();
+    // Only the bullet flies; its launch effect shares the container.
+    bullet.getComponent(ProjectileController).lateUpdate(1);
+    scene.combat.fireProjectile(viewed, PROJECTILE, { x: 100, y: 0 }, { x: 0, y: 1 });
+    assert.equal(scene.bullets().find(child => child.name === 'Viewed'), bullet);
+    near(bullet.children[0].angle, 0);
+    assert.deepEqual(named(scene.floor.children.find(child => child.name === 'Projectiles'), 'Launch').map(launch => launch.position),
+        [{ x: 0, y: 100, z: 0 }, { x: 100, y: 0, z: 0 }]);
+});
+
+// A FadeOutEffect prefab: fades from 200 opacity at scale 1 to scale 2 over 0.2 seconds.
+const fadingEffect = name => new Prefab(name, () => {
+    const node = new Node(name); node.addComponent(UIOpacity);
+    Object.assign(node.addComponent(FadeOutEffect), { durationSeconds: 0.2, startScale: 1, endScale: 2, startOpacity: 200 });
+    return node;
+});
+
+test('a finished one-shot effect is reused for the next play of its prefab, from the start and on top', () => {
+    const parent = new Node('Floor');
+    const prefab = fadingEffect('Spark');
+    const first = spawnEffect(prefab, parent, 10, 20);
+    assert.equal(first.getComponent(UIOpacity).opacity, 200);
+    first.getComponent(FadeOutEffect).update(0.2);
+    assert.equal(first.active, false);
+    assert.deepEqual(named(parent, 'Spark'), []);
+    assert.equal(first.destroyCalls, undefined, 'kept for reuse');
+    new Node('Other').parent = parent;
+    const second = spawnEffect(prefab, parent, -5, 7);
+    assert.equal(second, first);
+    assert.deepEqual(second.position, { x: -5, y: 7, z: 0 });
+    assert.equal(parent.children.at(-1), second, 'drawn above the parent\'s other children');
+    assert.equal(second.getComponent(UIOpacity).opacity, 200);
+    assert.deepEqual(second.scale, { x: 1, y: 1, z: 1 });
+});
+
+test('a one-shot effect outside any pool destroys itself when it has faded', () => {
+    const node = fadingEffect('Loose').create();
+    const fade = node.getComponent(FadeOutEffect);
+    fade.onLoad(); fade.onEnable();
+    fade.update(0.2);
+    assert.equal(node.destroyCalls, 1);
+});
+
+test('a pooled spawn whose setup fails leaves nothing behind in the parent', () => {
+    const parent = new Node('Enemies');
+    const pool = new PoolService(new Prefab('Enemy'), { maxIdle: 1 });
+    assert.throws(() => pool.spawn(parent, () => { throw new Error('bad setup'); }), /bad setup/);
+    assert.equal(parent.children.length, 0);
+});
+
+test('scene teardown destroys idle projectiles and enemies and releases their prefabs', () => {
+    const scene = arena(1);
+    scene.combat.start();
+    scene.combat.fireProjectile(enemyBullet, PROJECTILE, { x: -100, y: 0 }, { x: 1, y: 0 });
+    const [bullet] = scene.bullets();
+    flyAll(scene, 1);
+    const [enemy] = scene.spawn({ x: 100, y: 0 });
+    enemy.getComponent(HealthController).takeDamage(30);
+    const enemyPrefab = scene.spawner.enemyPrefabs[0];
+    assert.equal(bullet.valid && enemy.valid, true, 'idle, not destroyed');
+    scene.combat.onDestroy(); scene.spawner.onDestroy();
+    assert.equal(bullet.valid, false);
+    assert.equal(enemy.valid, false);
+    assert.equal(enemyPrefab.refs, 0);
 });

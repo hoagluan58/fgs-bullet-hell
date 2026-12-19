@@ -1,12 +1,12 @@
-import { instantiate, Node, Prefab } from 'cc';
+import { Node, Prefab } from 'cc';
+import { EffectPool } from './EffectPool';
 
 /**
- * Instantiates a one-shot effect at (x, y) in parent's local space, drawn above parent's other children.
- * The effect removes itself when it has played; destroying parent also removes it.
+ * Plays a one-shot effect at (x, y) in parent's local space, drawn above parent's other children, reusing a
+ * finished effect of the same prefab in that parent when there is one. The effect returns to the pool when it has
+ * played; destroying parent also removes it.
  */
 export function spawnEffect(prefab: Prefab, parent: Node, x: number, y: number): Node {
-    const effect = instantiate(prefab);
-    effect.setPosition(x, y, 0);
-    effect.parent = parent;
-    return effect;
+    const pool = parent.getComponent(EffectPool) ?? parent.addComponent(EffectPool);
+    return pool.spawn(prefab, x, y);
 }

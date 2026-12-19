@@ -28,7 +28,13 @@ export class PoolService {
         prefab.addRef();
     }
 
-    spawn(parent: Node): Node {
+    /**
+     * Takes an idle node, or instantiates one, with the prefab's transform, adds it as parent's last child and
+     * activates it. setup, then prepare, run first, while the node is inactive, so the node's components see their
+     * values from their first onLoad or onEnable. prepare is for values that differ per spawn, such as position.
+     * If either throws, or activation does, the node is detached and destroyed and the error rethrown.
+     */
+    spawn(parent: Node, prepare?: (node: Node) => void): Node {
         if (this.disposed) throw new Error('PoolService has been disposed.');
         if (!isValid(parent, true)) throw new Error('PoolService requires a valid parent.');
         const entry = this.take();
@@ -42,6 +48,7 @@ export class PoolService {
             node.setScale(entry.scale);
             parent.addChild(node);
             this.options.setup?.(node);
+            prepare?.(node);
             if (this.active.get(node) !== entry || !isValid(node, true)) {
                 throw new Error('Pool setup invalidated the node.');
             }
@@ -49,7 +56,11 @@ export class PoolService {
             return node;
         } catch (error) {
             this.active.delete(node);
-            if (isValid(node, true)) node.destroy();
+            if (isValid(node, true)) {
+                // Destruction is deferred, so detach now: callers may count the parent's children.
+                node.removeFromParent();
+                node.destroy();
+            }
             throw error;
         }
     }

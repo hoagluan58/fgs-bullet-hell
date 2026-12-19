@@ -31,10 +31,20 @@ export class ChaserVisual extends Component {
     private hasLastPosition = false;
     private hasFaced = false;
     private flickerSeconds = 0;
+    private restingAngle = 0;
 
     onLoad(): void {
         if (!this.art || !this.thruster) throw new Error(`ChaserVisual on "${this.node.name}" requires its art and thruster children.`);
-        this.thruster.active = false;
+        this.restingAngle = this.art.angle;
+    }
+
+    // Each life starts facing as authored, with the thruster off, as a pooled chaser keeps its last pose.
+    onEnable(): void {
+        this.hasLastPosition = false;
+        this.hasFaced = false;
+        this.flickerSeconds = 0;
+        if (this.art) this.art.angle = this.restingAngle;
+        if (this.thruster) this.thruster.active = false;
     }
 
     // After movement has run this frame.

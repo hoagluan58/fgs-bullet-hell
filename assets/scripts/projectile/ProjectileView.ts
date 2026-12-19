@@ -36,8 +36,9 @@ export class ProjectileView extends Component {
         this.node.off(ProjectileController.FINISHED, this.onFinished, this);
     }
 
-    // Runs once the shooter has initialized, parented and activated the projectile, before its first flight step.
-    start(): void {
+    // Runs on each launch of a reused projectile: the spawner has initialized and parented it before activating it,
+    // before its first flight step.
+    onEnable(): void {
         const direction = this.getComponent(ProjectileController)?.direction;
         if (!direction) return;
         if (this.art) this.art.angle = Math.atan2(direction.y, direction.x) * DEGREES_PER_RADIAN - ART_FACING_DEGREES;

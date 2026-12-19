@@ -5,7 +5,7 @@ import { PopScaleModel } from './PopScaleModel';
 const { ccclass, property, requireComponent } = _decorator;
 
 /**
- * The only writer of its target's scale: the target pops in when the actor loads and swells briefly on each
+ * The only writer of its target's scale: the target pops in when the actor appears and swells briefly on each
  * damaging hit. Sits beside HealthController and scales an art child, so the actor's root and hit radius stay
  * unscaled. Purely visual: the actor is live from its first frame.
  */
@@ -28,8 +28,12 @@ export class PopScale extends Component {
 
     onLoad(): void {
         if (!this.target) throw new Error(`PopScale on "${this.node.name}" requires its target child.`);
-        this.model = new PopScaleModel(this.popSeconds, this.punchSeconds, this.punchScale);
         this.node.on(HealthController.DAMAGED, this.onDamaged, this);
+    }
+
+    // Pops in again each time the actor appears, including when a pooled actor is reused.
+    onEnable(): void {
+        this.model = new PopScaleModel(this.popSeconds, this.punchSeconds, this.punchScale);
         this.render();
     }
 

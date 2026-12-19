@@ -50,6 +50,7 @@ export class ShooterVisual extends Component {
     private recoil: FadeOutModel | null = null;
     private restX = 0;
     private restY = 0;
+    private restingAngle = 0;
     private hasAimed = false;
 
     onLoad(): void {
@@ -61,12 +62,21 @@ export class ShooterVisual extends Component {
         if (!Number.isFinite(this.chargeShowsFrom) || this.chargeShowsFrom < 0 || this.chargeShowsFrom >= 1) {
             throw new Error(`ShooterVisual charge threshold must be at least 0 and below 1; received ${this.chargeShowsFrom}.`);
         }
-        this.muzzleTimer = new FlashTimer(this.muzzleSeconds);
         this.restX = this.body.position.x;
         this.restY = this.body.position.y;
-        this.charge.active = false;
-        this.muzzle.active = false;
+        this.restingAngle = this.art.angle;
         this.node.on(SingleShotAttack.FIRED, this.onFired, this);
+    }
+
+    // Each life starts at rest, as authored, as a pooled shooter keeps its last aim, glow, flash and kick.
+    onEnable(): void {
+        this.muzzleTimer = new FlashTimer(this.muzzleSeconds);
+        this.recoil = null;
+        this.hasAimed = false;
+        if (this.art) this.art.angle = this.restingAngle;
+        if (this.body) this.body.setPosition(this.restX, this.restY, this.body.position.z);
+        if (this.charge) this.charge.active = false;
+        if (this.muzzle) this.muzzle.active = false;
     }
 
     onDestroy(): void {

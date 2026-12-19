@@ -1,4 +1,5 @@
-import { _decorator, Component, instantiate, isValid, Node, Prefab, UITransform } from 'cc';
+import { _decorator, Component, director, isValid, Node, Prefab, UITransform } from 'cc';
+import { PoolService } from '../../framework/services/pool/PoolService';
 import { EnemySpawnModel } from './EnemySpawnModel';
 import { EnemyController } from './EnemyController';
 import { CombatBody } from '../combat/CombatBody';
@@ -11,6 +12,8 @@ import type { EnemySpawnPosition } from './RandomEnemyTypeSpawnRule';
 
 const { ccclass, property, requireComponent } = _decorator;
 
+const NO_FRAME = -1;
+
 @ccclass('EnemySpawnController')
 @requireComponent(UITransform)
 export class EnemySpawnController extends Component {
@@ -21,9 +24,14 @@ export class EnemySpawnController extends Component {
     private enemyConfigs: ReadonlyMap<string, EnemyConfig> | null = null;
     /** Each enemy prefab's config, in enemyPrefabs order. */
     private prefabConfigs: readonly EnemyConfig[] = [];
+    /** One pool per enemy prefab, in enemyPrefabs order. */
+    private pools: readonly PoolService[] = [];
     private model: EnemySpawnModel<EnemySpawnPosition> | null = null;
     private enemies: Node | null = null;
     private context: CombatContext | null = null;
+    private livingTargets: readonly CombatTarget[] = [];
+    /** The frame livingTargets was collected on; NO_FRAME when it must be collected again. */
+    private livingTargetsFrame = NO_FRAME;
 
     initialize(context: CombatContext): void {
         if (this.context) throw new Error('Enemy spawner combat context is already initialized.');
@@ -73,6 +81,9 @@ export class EnemySpawnController extends Component {
             bottom: -floor.height * floor.anchorY,
             top: floor.height * (1 - floor.anchorY),
         }, new RandomEnemyTypeSpawnRule(footprints), this.config.intervalSeconds, this.config.maxEnemies);
+        // No more than maxEnemies are ever alive, so no prefab ever has more than that many idle.
+        const maxIdle = this.config.maxEnemies;
+        this.pools = this.enemyPrefabs.map(prefab => new PoolService(prefab, { maxIdle }));
         this.enemies = new Node('Enemies');
         this.enemies.layer = this.node.layer;
         this.enemies.parent = this.node;
@@ -80,38 +91,53 @@ export class EnemySpawnController extends Component {
     }
 
     update(deltaSeconds: number): void {
-        if (!this.model || !this.enemies || !this.context || this.context.halted) return;
-        for (const position of this.model.update(deltaSeconds, this.enemies.children.length)) {
-            const enemy = instantiate(this.enemyPrefabs[position.prefabIndex]);
-            enemy.active = false;
-            const controller = enemy.getComponent(EnemyController);
-            if (!controller) {
-                enemy.destroy();
-                throw new Error('Instantiated enemy requires EnemyController.');
-            }
-            try {
-                controller.initialize(this.context, this.prefabConfigs[position.prefabIndex]);
+        const { model, enemies, context } = this;
+        if (!model || !enemies || !context || context.halted) return;
+        for (const position of model.update(deltaSeconds, enemies.children.length)) {
+            const pool = this.pools[position.prefabIndex];
+            const config = this.prefabConfigs[position.prefabIndex];
+            this.livingTargetsFrame = NO_FRAME;
+            pool.spawn(enemies, enemy => {
+                const controller = enemy.getComponent(EnemyController);
+                if (!controller) throw new Error(`Enemy prefab "${config.name}" requires EnemyController on its root.`);
+                controller.initialize(context, config, () => this.release(pool, enemy));
                 enemy.setPosition(position.x, position.y, 0);
-                enemy.parent = this.enemies;
-                enemy.active = true;
-            } catch (error) {
-                enemy.destroy();
-                throw error;
-            }
+            });
         }
     }
 
     /**
-     * Snapshot of active, living enemies with copied positions. Positions are the enemies' local
-     * coordinates, which equal floor-local pixels because the container sits unscaled and unrotated
-     * at the floor origin.
+     * Active, living enemies with copied positions, collected once per frame and again after any enemy spawns or
+     * dies, so every projectile in a frame shares one list. Positions are the enemies' local coordinates, which
+     * equal floor-local pixels because the container sits unscaled and unrotated at the floor origin. Enemies move
+     * in update, so call this after movement, as lateUpdate does; the list must not be changed.
      */
-    getLivingTargets(): CombatTarget[] {
+    getLivingTargets(): readonly CombatTarget[] {
         if (!this.enemies || !isValid(this.enemies, true)) return [];
+        const frame = director.getTotalFrames();
+        if (frame !== this.livingTargetsFrame) {
+            this.livingTargets = this.collectLivingTargets(this.enemies);
+            this.livingTargetsFrame = frame;
+        }
+        return this.livingTargets;
+    }
+
+    onDestroy(): void {
+        for (const pool of this.pools) pool.dispose();
+        this.enemies?.destroy();
+    }
+
+    // Detaches the dead enemy at once, freeing its spawn slot and dropping it from the targets.
+    private release(pool: PoolService, enemy: Node): void {
+        this.livingTargetsFrame = NO_FRAME;
+        pool.recycle(enemy);
+    }
+
+    private collectLivingTargets(enemies: Node): CombatTarget[] {
         const targets: CombatTarget[] = [];
-        for (const enemy of this.enemies.children) {
+        for (const enemy of enemies.children) {
             if (!isValid(enemy, true) || !enemy.activeInHierarchy) continue;
-            // EnemyController reports dead until its onLoad has initialized health.
+            // EnemyController reports dead until its onLoad has run.
             const actor = enemy.getComponent(EnemyController);
             const health = enemy.getComponent(HealthController);
             const body = enemy.getComponent(CombatBody);
@@ -119,9 +145,5 @@ export class EnemySpawnController extends Component {
             targets.push({ position: { x: enemy.position.x, y: enemy.position.y }, radius: body.radiusPixels, health });
         }
         return targets;
-    }
-
-    onDestroy(): void {
-        this.enemies?.destroy();
     }
 }

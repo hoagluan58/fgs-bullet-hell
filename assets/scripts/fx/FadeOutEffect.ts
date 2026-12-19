@@ -7,12 +7,16 @@ const MAX_OPACITY = 255;
 
 /**
  * A one-shot effect: from the moment it is spawned it scales from startScale to endScale while fading
- * to transparent, then destroys its node. UIOpacity fades the node's children with it, so an effect can
- * layer several sprites. It keeps playing after the match ends, so a final hit or death still shows.
+ * to transparent, then emits FINISHED so its pool can take it back; outside a pool it destroys its node.
+ * UIOpacity fades the node's children with it, so an effect can layer several sprites. It keeps playing
+ * after the match ends, so a final hit or death still shows. Each activation plays it again from the start.
  */
 @ccclass('FadeOutEffect')
 @requireComponent(UIOpacity)
 export class FadeOutEffect extends Component {
+    /** Emitted on this node, with the node, when the effect has faded out. */
+    static readonly FINISHED = 'fade-out-finished';
+
     @property({ min: 0.01, tooltip: 'Seconds from spawn until the effect has faded out and removes itself.' })
     durationSeconds = 0.25;
 
@@ -37,6 +41,10 @@ export class FadeOutEffect extends Component {
         if (![this.startScale, this.endScale].every(scale => Number.isFinite(scale) && scale >= 0)) {
             throw new Error(`Effect scales must be finite and nonnegative; received ${this.startScale} and ${this.endScale}.`);
         }
+    }
+
+    onEnable(): void {
+        if (!this.opacity) return;
         this.model = new FadeOutModel(this.durationSeconds);
         this.render(this.model, this.opacity);
     }
@@ -45,7 +53,11 @@ export class FadeOutEffect extends Component {
         if (!this.model || !this.opacity) return;
         this.model.advance(deltaSeconds);
         this.render(this.model, this.opacity);
-        if (this.model.finished) this.node.destroy();
+        if (!this.model.finished) return;
+        this.model = null;
+        this.node.emit(FadeOutEffect.FINISHED, this.node);
+        // A pool deactivates the node it takes back; nothing took this one.
+        if (this.node.active) this.node.destroy();
     }
 
     private render(model: FadeOutModel, opacity: UIOpacity): void {

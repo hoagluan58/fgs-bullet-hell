@@ -28,8 +28,9 @@ export class EnemyEffects extends Component {
         this.node.off(HealthController.DAMAGED, this.onDamaged, this);
     }
 
-    // The spawner places and parents the enemy before activating it, so its position is final here.
-    start(): void {
+    // On every appearance, including a pooled enemy's reuse. The spawner places and parents the enemy before
+    // activating it, so its position is final here.
+    onEnable(): void {
         this.spawnInFloor(this.arrivalEffect);
     }
 

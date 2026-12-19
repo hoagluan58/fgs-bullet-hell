@@ -1,16 +1,21 @@
-import { instantiate, Node, Prefab } from 'cc';
+import { Node, Prefab } from 'cc';
+import { PoolService } from '../../framework/services/pool/PoolService';
 import { CombatBody } from '../combat/CombatBody';
 import type { ProjectileContext } from '../combat/CombatContext';
 import type { Point } from '../combat/CombatGeometry';
 import type { ProjectileConfig } from '../config/GameplayConfig';
 import { ProjectileController } from './ProjectileController';
 
+// Idle projectiles kept per prefab for reuse; a burst beyond this is destroyed as it finishes.
+const MAX_IDLE_PROJECTILES_PER_PREFAB = 64;
+
 /**
  * The one place projectiles are created, all in one container whose local space is floor-local pixels.
- * Each attack chooses its own projectile prefab; this only instantiates and launches it.
+ * Each attack chooses its own projectile prefab; this reuses finished projectiles of that prefab and launches them.
  */
 export class ProjectileSpawner {
     private readonly container: Node;
+    private readonly pools = new Map<Prefab, PoolService>();
 
     constructor(container: Node) {
         this.container = container;
@@ -23,27 +28,29 @@ export class ProjectileSpawner {
         }
     }
 
-    /** Instantiates prefab, launches it with config from position along direction and adds it to the container. */
+    /** Takes a finished projectile of prefab, or instantiates one, launches it with config from position along direction and adds it to the container. */
     spawn(prefab: Prefab, config: ProjectileConfig, position: Point, direction: Point, context: ProjectileContext): void {
-        const projectile = instantiate(prefab);
-        projectile.active = false;
-        const controller = projectile.getComponent(ProjectileController);
-        if (!controller) {
-            projectile.destroy();
-            throw new Error(`Projectile prefab "${prefab.name}" requires ProjectileController on its root.`);
-        }
-        try {
-            controller.initialize(position, direction, context, config);
-            projectile.parent = this.container;
-            projectile.active = true;
-        } catch (error) {
-            projectile.destroy();
-            throw error;
-        }
+        const pool = this.poolFor(prefab);
+        pool.spawn(this.container, projectile => {
+            const controller = projectile.getComponent(ProjectileController);
+            if (!controller) throw new Error(`Projectile prefab "${prefab.name}" requires ProjectileController on its root.`);
+            controller.initialize(position, direction, context, config, () => pool.recycle(projectile));
+        });
     }
 
-    /** Destroys the container and every projectile and effect in it. */
+    /** Destroys every projectile, flying or idle, the container and every effect in it. */
     dispose(): void {
+        for (const pool of this.pools.values()) pool.dispose();
+        this.pools.clear();
         this.container.destroy();
+    }
+
+    private poolFor(prefab: Prefab): PoolService {
+        let pool = this.pools.get(prefab);
+        if (!pool) {
+            pool = new PoolService(prefab, { maxIdle: MAX_IDLE_PROJECTILES_PER_PREFAB });
+            this.pools.set(prefab, pool);
+        }
+        return pool;
     }
 }

@@ -21,6 +21,14 @@ export class HealthController extends Component {
         this.model = new HealthModel(maxHealth);
     }
 
+    /**
+     * Starts a new life at full maxHealth with no invulnerability, whether or not health was set up before. For an
+     * actor reused from a pool; the dead stay dead within one life. Emits nothing.
+     */
+    reset(maxHealth: number): void {
+        this.model = new HealthModel(maxHealth);
+    }
+
     get maxHealth(): number { return this.health.maxHealth; }
     get currentHealth(): number { return this.health.currentHealth; }
     get isDead(): boolean { return this.health.isDead; }

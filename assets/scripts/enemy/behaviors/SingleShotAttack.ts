@@ -24,6 +24,11 @@ export class SingleShotAttack extends Component {
         this.actor = this.getComponent(EnemyController);
         if (!this.actor) throw new Error('SingleShotAttack requires EnemyController.');
         ProjectileSpawner.validatePrefab(this.projectilePrefab, 'SingleShotAttack');
+    }
+
+    // Each life starts with an uncharged shot.
+    onEnable(): void {
+        if (!this.actor) return;
         const config = this.actor.behaviorConfig('singleShot', 'SingleShotAttack');
         this.timer = new ShotTimer(config.intervalSeconds);
         this.projectile = config.projectile;

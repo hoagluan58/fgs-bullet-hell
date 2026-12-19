@@ -17,6 +17,11 @@ export class ContactDamage extends Component {
         this.actor = this.getComponent(EnemyController);
         this.body = this.getComponent(CombatBody);
         if (!this.actor || !this.body) throw new Error('ContactDamage requires EnemyController and CombatBody.');
+    }
+
+    // Each life starts with its contact cooldown ready.
+    onEnable(): void {
+        if (!this.actor) return;
         const { damage, intervalSeconds } = this.actor.behaviorConfig('contactDamage', 'ContactDamage');
         this.model = new ContactDamageModel(damage, intervalSeconds);
     }

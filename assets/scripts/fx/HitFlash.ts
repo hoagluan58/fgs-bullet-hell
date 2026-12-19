@@ -26,8 +26,13 @@ export class HitFlash extends Component {
     onLoad(): void {
         this.tint ??= this.getComponent(SpriteTint);
         if (!this.tint) throw new Error(`HitFlash on "${this.node.name}" requires a SpriteTint, set as its tint or on its own node.`);
-        this.timer = new FlashTimer(this.durationSeconds);
         this.node.on(HealthController.DAMAGED, this.onDamaged, this);
+    }
+
+    // A pooled actor's lethal hit leaves the flash on; its next life starts untinted.
+    onEnable(): void {
+        this.timer = new FlashTimer(this.durationSeconds);
+        this.tint?.setFlash(null);
     }
 
     onDestroy(): void {

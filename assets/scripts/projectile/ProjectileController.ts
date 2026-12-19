@@ -17,21 +17,23 @@ export interface ProjectileFinish {
 @ccclass('ProjectileController')
 @requireComponent(CombatBody)
 export class ProjectileController extends Component {
-    /** Emitted once on this node with a ProjectileFinish, while it is still in its container, before removal. */
+    /** Emitted once per flight on this node with a ProjectileFinish, while it is still in its container, before release. */
     static readonly FINISHED = 'projectile-finished';
 
     private damage = 0;
     private model: ProjectileModel | null = null;
     private context: ProjectileContext | null = null;
+    private release: (() => void) | null = null;
 
-    /** The normalized launch direction, or null before initialize. */
+    /** The normalized launch direction, or null outside a flight. */
     get direction(): Point | null { return this.model?.direction ?? null; }
 
     /**
-     * Configure once before activation, with the firing attack's projectile values from the gameplay config.
-     * The projectile never retains the shooter's node.
+     * Configure each flight before activation, with the firing attack's projectile values from the gameplay config
+     * and how to remove the projectile when it stops; release must detach it at once. A projectile node is reused, so
+     * this may be called again once the previous flight has finished. The projectile never retains the shooter's node.
      */
-    initialize(position: Point, direction: Point, context: ProjectileContext, config: ProjectileConfig): void {
+    initialize(position: Point, direction: Point, context: ProjectileContext, config: ProjectileConfig, release: () => void): void {
         if (this.model) throw new Error('Projectile is already initialized.');
         const body = this.getComponent(CombatBody);
         if (!body) throw new Error('Projectile requires CombatBody.');
@@ -39,6 +41,7 @@ export class ProjectileController extends Component {
             body.radiusPixels, config.lifetimeSeconds, context.bounds);
         this.damage = config.damage;
         this.context = context;
+        this.release = release;
         this.node.setPosition(position.x, position.y, 0);
     }
 
@@ -54,9 +57,11 @@ export class ProjectileController extends Component {
         if (result.finished) {
             const finish: ProjectileFinish = { position, hit: result.hitIndex !== null };
             this.node.emit(ProjectileController.FINISHED, finish);
-            this.node.active = false;
-            this.node.removeFromParent();
-            this.node.destroy();
+            const release = this.release;
+            this.model = null;
+            this.context = null;
+            this.release = null;
+            release?.();
         }
     }
 }
