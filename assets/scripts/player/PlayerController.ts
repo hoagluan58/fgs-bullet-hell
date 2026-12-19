@@ -1,5 +1,6 @@
 import { _decorator, Component, KeyCode, UITransform } from 'cc';
 import { InputService } from '../../framework/services/input/InputService';
+import { HealthController } from '../combat/HealthController';
 import { PlayerModel } from './PlayerModel';
 import { PlayerView } from './PlayerView';
 
@@ -7,10 +8,13 @@ const { ccclass, property, requireComponent } = _decorator;
 type MovementAction = 'left' | 'right' | 'up' | 'down';
 
 @ccclass('PlayerController')
-@requireComponent([PlayerView, UITransform])
+@requireComponent([PlayerView, UITransform, HealthController])
 export class PlayerController extends Component {
     @property({ min: 0, tooltip: 'Movement speed in pixels per second.' })
     speedPixelsPerSecond = 240;
+
+    @property({ min: 1, step: 1, tooltip: 'Starting and maximum player hit points.' })
+    maxHealth = 100;
 
     private readonly controls = new InputService<MovementAction>({
         left: [KeyCode.KEY_A], right: [KeyCode.KEY_D],
@@ -18,14 +22,16 @@ export class PlayerController extends Component {
     });
     private model: PlayerModel | null = null;
     private view: PlayerView | null = null;
+    private health: HealthController | null = null;
 
     onLoad(): void {
         // The floor owns the coordinate space and dimensions used for movement bounds.
         const floor = this.node.parent?.getComponent(UITransform);
         const body = this.getComponent(UITransform);
         this.view = this.getComponent(PlayerView);
-        if (!floor || !body || !this.view) {
-            throw new Error('Player requires PlayerView, UITransform and a floor parent with UITransform.');
+        this.health = this.getComponent(HealthController);
+        if (!floor || !body || !this.view || !this.health) {
+            throw new Error('Player requires PlayerView, UITransform, HealthController and a floor parent with UITransform.');
         }
         if (!Number.isFinite(this.speedPixelsPerSecond) || this.speedPixelsPerSecond < 0
             || body.width > floor.width || body.height > floor.height) {
@@ -39,15 +45,32 @@ export class PlayerController extends Component {
                 top: floor.height * (1 - floor.anchorY) - body.height * (1 - body.anchorY),
             });
         this.view.render(this.model.x, this.model.y);
+        this.health.initialize(this.maxHealth);
+        this.node.on(HealthController.DIED, this.onDied, this);
     }
 
-    onEnable(): void { this.controls.start(); }
+    onEnable(): void {
+        if (this.health?.isDead) {
+            this.node.active = false;
+            return;
+        }
+        this.controls.start();
+    }
 
     onDisable(): void { this.controls.stop(); }
 
+    onDestroy(): void {
+        this.controls.stop();
+        this.node.off(HealthController.DIED, this.onDied, this);
+    }
+
     update(deltaSeconds: number): void {
-        if (!this.model || !this.view) return;
+        if (!this.model || !this.view || this.health?.isDead) return;
         this.model.move(this.controls.axis('left', 'right'), this.controls.axis('down', 'up'), deltaSeconds);
         this.view.render(this.model.x, this.model.y);
+    }
+
+    private onDied(): void {
+        this.node.active = false;
     }
 }

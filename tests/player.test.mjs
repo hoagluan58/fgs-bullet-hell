@@ -77,11 +77,15 @@ test('game scene wires a visible player and movement controller to the floor', (
     const readJson = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
     const scene = readJson('../assets/scenes/game.scene');
     const player = scene.find(entry => entry.__type__ === 'cc.Node' && entry._name === 'Player');
-    assert.ok(player?._active);
+    assert.ok(player);
     const floor = scene[player._parent.__id__];
     assert.equal(floor._name, 'Floor');
     assert.ok(floor._children.some(ref => scene[ref.__id__] === player));
-    const components = player._components.map(ref => scene[ref.__id__]);
+    // A linked scene instance gets its actor components from the prefab asset.
+    const prefab = readJson('../assets/prefabs/Player.prefab');
+    const root = prefab[prefab[0].data.__id__];
+    assert.ok(root._active);
+    const components = root._components.map(ref => prefab[ref.__id__]);
     const sprite = components.find(entry => entry.__type__ === 'cc.Sprite');
     assert.equal(sprite._spriteFrame.__uuid__,
         readJson('../assets/textures/player/Player.png.meta').subMetas.f9941.uuid);
